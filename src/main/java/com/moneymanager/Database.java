@@ -6239,6 +6239,11 @@ public class Database {
     /**
      * Andamento del saldo per conto, mese per mese, negli ultimi N mesi: ricostruisce
      * il saldo cumulato di ogni conto a fine di ciascun mese (serie per il grafico patrimonio).
+     *
+     * Ogni riga porta due saldi: `balance` con le obbligazioni a prezzo di mercato (come il
+     * `balance` di getAccounts) e `balance_100` con le obbligazioni al valore di rimborso, cioè
+     * la convenzione con cui l'app mostra il patrimonio (accountBalance100 in utils.js). Sui
+     * conti che non sono investment i due coincidono.
      */
     public Map<String, Object> getAccountBalanceHistory(int months) throws SQLException {
         Connection c = beginQuery();  // guardia: l'auto-release non chiude finché non facciamo endQuery()
@@ -6337,6 +6342,7 @@ public class Database {
             int aid = ((Number) acc.get("id")).intValue();
             boolean isInv = "investment".equals(acc.get("type"));
             double[] vals = new double[n];
+            double[] vals100 = new double[n];   // obbligazioni a 100 (vedi javadoc)
 
             if (isInv) {
                 // Ricostruzione valore portfolio a ritroso per ogni posizione
@@ -6349,17 +6355,24 @@ public class Database {
                     // obbligazioni: prezzo in % (es. 97.5), valore mercato per unità = price/100
                     // azioni: prezzo in € per unità
                     // Nota: usa current_price corrente come proxy per tutti i mesi storici (no storia prezzi)
-                    double price = "bond".equals(at)
+                    boolean isBond = "bond".equals(at);
+                    double price = isBond
                         ? (cp > 0 ? cp / 100.0 : ap / 100.0)
                         : (cp > 0 ? cp : ap);
+                    // A 100 un'obbligazione vale il nominale: quantity è già in euro di nominale
+                    // (stessa base di bond_nominal in getAccounts), quindi 1 per unità.
+                    double price100 = isBond ? 1.0 : price;
                     var ptMap = ptDeltasByPos.getOrDefault(pid, Collections.emptyMap());
 
                     double[] qtys = new double[n];
                     qtys[n - 1] = curQty;
                     for (int i = n - 2; i >= 0; i--)
                         qtys[i] = qtys[i + 1] - ptMap.getOrDefault(allMonths.get(i + 1), 0.0);
-                    for (int i = 0; i < n; i++)
-                        vals[i] += Math.max(0, qtys[i]) * price;
+                    for (int i = 0; i < n; i++) {
+                        double q = Math.max(0, qtys[i]);
+                        vals[i]    += q * price;
+                        vals100[i] += q * price100;
+                    }
                 }
             } else {
                 // Ricostruzione saldo a ritroso dai delta mensili
@@ -6367,6 +6380,7 @@ public class Database {
                 vals[n - 1] = currentBalances.get(aid);
                 for (int i = n - 2; i >= 0; i--)
                     vals[i] = vals[i + 1] - deltaMap.getOrDefault(allMonths.get(i + 1), 0.0);
+                vals100 = vals;   // niente obbligazioni: le due serie coincidono
             }
 
             for (int i = 0; i < n; i++) {
@@ -6374,6 +6388,7 @@ public class Database {
                 row.put("account_id", aid);
                 row.put("ym", allMonths.get(i));
                 row.put("balance", vals[i]);
+                row.put("balance_100", vals100[i]);
                 monthly.add(row);
             }
         }

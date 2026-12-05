@@ -53,10 +53,13 @@ async function renderAccounts() {
 
 // Trasforma la risposta di getAccountBalanceHistory (lista piatta di righe
 // account_id/ym/balance) in un indice per accesso diretto.
+// Usa balance_100 (obbligazioni a 100), la stessa base dei saldi delle card e del
+// Patrimonio netto: col saldo a mercato l'ultimo punto delle serie non coinciderebbe
+// con la cifra mostrata accanto, e la variazione mescolerebbe le due valutazioni.
 function _accHistIndex(raw) {
   const months = [...new Set(raw.monthly.map(r => r.ym))].sort();
   const byAccount = {};
-  for (const r of raw.monthly) (byAccount[r.account_id] ||= {})[r.ym] = r.balance;
+  for (const r of raw.monthly) (byAccount[r.account_id] ||= {})[r.ym] = r.balance_100 ?? r.balance;
   return { months, byAccount };
 }
 

@@ -2119,6 +2119,9 @@ let _accBalData  = null;   // { accounts, byAccount: {aid: {ym: balance}}, month
 let _accBalSel   = null;   // Set di account_id selezionati
 let _accBalKnown = null;   // Set di account_id già visti: distingue i conti nuovi da quelli
                            // che l'utente ha deselezionato a mano (vedi renderAnalyticsAccBal)
+// Obbligazioni a 100 (default, come Dashboard e Conti) o a prezzo di mercato. Non persistito,
+// come gli altri interruttori di Analisi: ogni sessione riparte dalla convenzione dell'app.
+let _accBal100   = true;
 
 // Tab "Saldo Conti": andamento storico del saldo per conto (serie multiple selezionabili).
 async function renderAnalyticsAccBalance(token) {
@@ -2183,14 +2186,19 @@ async function renderAnalyticsAccBalance(token) {
     }
   }
 
-  // byAccount: aid -> ym -> balance
-  const byAccount = {};
+  // aid -> ym -> saldo, in due versioni: obbligazioni a 100 e a mercato (vedi _accBal100).
+  // `?? r.balance`: un backend senza balance_100 ricade sul saldo di mercato invece di dare zeri.
+  const byAccount100 = {}, byAccountMkt = {};
   for (const r of raw.monthly) {
-    if (!byAccount[r.account_id]) byAccount[r.account_id] = {};
-    byAccount[r.account_id][r.ym] = r.balance;
+    (byAccount100[r.account_id] ||= {})[r.ym] = r.balance_100 ?? r.balance;
+    (byAccountMkt[r.account_id] ||= {})[r.ym] = r.balance;
   }
+  // Il selettore compare solo se le due versioni differiscono davvero in qualche mese mostrato:
+  // senza obbligazioni sarebbe un comando che non cambia niente.
+  const hasBonds = accounts.some(a => monthCols.some(m =>
+    Math.abs((byAccount100[a.id]?.[m.ym] ?? 0) - (byAccountMkt[a.id]?.[m.ym] ?? 0)) >= 0.005));
 
-  _accBalData = { accounts, byAccount, monthCols };
+  _accBalData = { accounts, byAccount100, byAccountMkt, hasBonds, monthCols };
   _renderAccBalChart();
 }
 
@@ -2198,7 +2206,8 @@ async function renderAnalyticsAccBalance(token) {
 function _renderAccBalChart() {
   const el = document.getElementById('analyticsContent');
   if (!el || !_accBalData) return;
-  const { accounts, byAccount, monthCols } = _accBalData;
+  const { accounts, byAccount100, byAccountMkt, hasBonds, monthCols } = _accBalData;
+  const byAccount = (_accBal100 || !hasBonds) ? byAccount100 : byAccountMkt;
   const sel = _accBalSel;
 
   const selAccounts = accounts.filter(a => sel.has(a.id));
@@ -2270,6 +2279,16 @@ function _renderAccBalChart() {
     </button>`;
   }).join('');
 
+  // Valutazione delle obbligazioni. "A mercato" usa il prezzo di oggi per tutti i mesi
+  // (lo storico prezzi non esiste): la differenza fra i mesi viene solo da acquisti e vendite.
+  const bondToggle = hasBonds ? `
+    <div class="acc-range-toggle" style="margin-left:auto;align-items:center"
+         title="Obbligazioni a 100: valore di rimborso a scadenza, come in Dashboard e Conti.\nA mercato: prezzo attuale, applicato a tutti i mesi (lo storico dei prezzi non c'è).">
+      <span style="font-size:12px;color:var(--txt2);margin-right:4px">Obbligazioni</span>
+      <button type="button" class="acc-range-btn${_accBal100 ? ' on' : ''}" onclick="_setAccBal100(true)">a 100</button>
+      <button type="button" class="acc-range-btn${_accBal100 ? '' : ' on'}" onclick="_setAccBal100(false)">a mercato</button>
+    </div>` : '';
+
   // destroy() PRIMA di riscrivere innerHTML: dopo, l'istanza avrebbe già perso il riferimento
   // al proprio canvas (sostituito) e i listener wheel/pan registrati da zoomOpts() resterebbero
   // attaccati al nodo staccato. Con _toggleAccBal cliccato più volte si accumulavano canvas
@@ -2278,7 +2297,7 @@ function _renderAccBalChart() {
 
   el.innerHTML = `
     <div style="padding:12px 0 8px">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${accButtons}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${accButtons}${bondToggle}</div>
       <div style="height:380px;margin-bottom:20px"><canvas id="accBalChart"></canvas></div>
       <table class="analytics-table">
         <thead><tr>
@@ -2313,6 +2332,14 @@ window._toggleAccBal = (aid) => {
   } else {
     _accBalSel.add(aid);
   }
+  _renderAccBalChart();
+};
+
+// Obbligazioni a 100 / a mercato nel grafico Saldo Conti: nessuna nuova query, le due
+// serie sono già in _accBalData.
+window._setAccBal100 = (on) => {
+  if (_accBal100 === on) return;
+  _accBal100 = on;
   _renderAccBalChart();
 };
 

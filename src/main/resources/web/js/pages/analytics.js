@@ -2279,11 +2279,11 @@ function _renderAccBalChart() {
     </button>`;
   }).join('');
 
-  // Valutazione delle obbligazioni. "A mercato" usa il prezzo di oggi per tutti i mesi
-  // (lo storico prezzi non esiste): la differenza fra i mesi viene solo da acquisti e vendite.
+  // Valutazione delle obbligazioni. "A mercato" non è un vero storico (i prezzi passati non
+  // esistono): mesi passati all'ultimo prezzo di compravendita, mese corrente al prezzo di oggi.
   const bondToggle = hasBonds ? `
     <div class="acc-range-toggle" style="margin-left:auto;align-items:center"
-         title="Obbligazioni a 100: valore di rimborso a scadenza, come in Dashboard e Conti.\nA mercato: prezzo attuale, applicato a tutti i mesi (lo storico dei prezzi non c'è).">
+         title="Obbligazioni a 100: valore di rimborso a scadenza, come in Dashboard e Conti.\nA mercato: nei mesi passati l'ultimo prezzo a cui le hai comprate o vendute, nel mese corrente il prezzo di oggi (lo storico dei prezzi non c'è).">
       <span style="font-size:12px;color:var(--txt2);margin-right:4px">Obbligazioni</span>
       <button type="button" class="acc-range-btn${_accBal100 ? ' on' : ''}" onclick="_setAccBal100(true)">a 100</button>
       <button type="button" class="acc-range-btn${_accBal100 ? '' : ' on'}" onclick="_setAccBal100(false)">a mercato</button>

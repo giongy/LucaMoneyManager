@@ -112,9 +112,10 @@ function _accountCardHtml(a) {
   const badges = [a.is_favorite ? '⭐' : '', a.is_closed ? '🔒' : '', a.is_hidden ? '🙈' : ''].filter(Boolean).join(' ');
   const color  = a.color || '#58a6ff';
   const series = a.is_closed ? [] : _accSeries(a.id, 12);
-  // Nota: per i conti investment lo storico ricostruisce le sole variazioni di quantità
-  // (il prezzo usato è quello corrente per tutti i mesi), quindi la linea mostra gli
-  // acquisti/vendite, non l'andamento del mercato.
+  // Nota: per i conti investment lo storico non ha i prezzi di mercato dei mesi passati:
+  // li valuta all'ultimo prezzo di compravendita, e solo il mese corrente al prezzo di oggi.
+  // La linea mostra quindi acquisti e vendite, e nell'ultimo tratto il guadagno o la
+  // perdita non ancora realizzati — non l'andamento del mercato mese per mese.
   const spark  = _accSparkSvg(series, color);
 
   let deltaHtml = '';

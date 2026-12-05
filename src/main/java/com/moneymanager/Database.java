@@ -6244,6 +6244,9 @@ public class Database {
      * `balance` di getAccounts) e `balance_100` con le obbligazioni al valore di rimborso, cioè
      * la convenzione con cui l'app mostra il patrimonio (accountBalance100 in utils.js). Sui
      * conti che non sono investment i due coincidono.
+     *
+     * I titoli si valutano al prezzo di oggi solo nel mese corrente; nei mesi passati all'ultimo
+     * prezzo di compravendita fino a quel mese (il perché è nel ciclo delle posizioni).
      */
     public Map<String, Object> getAccountBalanceHistory(int months) throws SQLException {
         Connection c = beginQuery();  // guardia: l'auto-release non chiude finché non facciamo endQuery()
@@ -6328,6 +6331,23 @@ public class Database {
             }
         }
 
+        // Ultimo prezzo di compravendita di ogni posizione, mese per mese: è il valore dei mesi
+        // passati (vedi sotto). Nessun filtro sulla data: un titolo comprato prima della finestra
+        // e mai più toccato si valuta al prezzo di quell'acquisto. L'ordine per data e id fa sì
+        // che, con più operazioni nello stesso mese, resti l'ultima.
+        String tradeSql = """
+            SELECT portfolio_id, strftime('%Y-%m', date) AS ym, price
+            FROM portfolio_transactions
+            WHERE type IN ('buy','sell') AND price > 0
+            ORDER BY portfolio_id, date, id
+            """;
+        Map<Integer, TreeMap<String, Double>> tradePriceByPos = new HashMap<>();
+        try (PreparedStatement ps = c.prepareStatement(tradeSql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next())
+                tradePriceByPos.computeIfAbsent(rs.getInt("portfolio_id"), k -> new TreeMap<>())
+                    .put(rs.getString("ym"), rs.getDouble("price"));
+        }
+
         // Posizioni portfolio per account
         List<Map<String, Object>> positions = queryList(
             "SELECT id, account_id, asset_type, current_price, avg_price, face_value, quantity AS current_qty FROM portfolio");
@@ -6354,14 +6374,20 @@ public class Database {
                     double ap = pos.get("avg_price")     != null ? ((Number) pos.get("avg_price")).doubleValue()     : 0;
                     // obbligazioni: prezzo in % (es. 97.5), valore mercato per unità = price/100
                     // azioni: prezzo in € per unità
-                    // Nota: usa current_price corrente come proxy per tutti i mesi storici (no storia prezzi)
                     boolean isBond = "bond".equals(at);
-                    double price = isBond
-                        ? (cp > 0 ? cp / 100.0 : ap / 100.0)
-                        : (cp > 0 ? cp : ap);
-                    // A 100 un'obbligazione vale il nominale: quantity è già in euro di nominale
-                    // (stessa base di bond_nominal in getAccounts), quindi 1 per unità.
-                    double price100 = isBond ? 1.0 : price;
+                    double unit = isBond ? 0.01 : 1.0;
+                    // Il prezzo di oggi vale SOLO per il mese corrente (stessa formula di getAccounts,
+                    // così l'ultimo punto coincide col saldo mostrato). Per i mesi passati lo storico
+                    // dei prezzi non esiste, e il prezzo di oggi è la stima peggiore: un titolo
+                    // venduto e salito dopo risultava valere, prima della vendita, molto più di quanto
+                    // ha reso — la vendita appariva come una perdita (Tesmec 2026: incassati 5.042 €,
+                    // valutati 12.750 € nei mesi prima). Si usa quindi l'ultimo prezzo a cui il titolo
+                    // è stato davvero comprato o venduto fino a quel mese; il guadagno o la perdita non
+                    // realizzati compaiono nel mese corrente, l'unico in cui il prezzo è noto.
+                    double curPrice = (cp > 0 ? cp : ap) * unit;
+                    // Posizione senza compravendite registrate prima di quel mese: il carico.
+                    double fallback = (ap > 0 ? ap : cp) * unit;
+                    TreeMap<String, Double> trades = tradePriceByPos.getOrDefault(pid, new TreeMap<>());
                     var ptMap = ptDeltasByPos.getOrDefault(pid, Collections.emptyMap());
 
                     double[] qtys = new double[n];
@@ -6370,8 +6396,17 @@ public class Database {
                         qtys[i] = qtys[i + 1] - ptMap.getOrDefault(allMonths.get(i + 1), 0.0);
                     for (int i = 0; i < n; i++) {
                         double q = Math.max(0, qtys[i]);
+                        if (q == 0) continue;
+                        double price;
+                        if (i == n - 1) price = curPrice;
+                        else {
+                            var last = trades.floorEntry(allMonths.get(i));
+                            price = last != null ? last.getValue() * unit : fallback;
+                        }
                         vals[i]    += q * price;
-                        vals100[i] += q * price100;
+                        // A 100 un'obbligazione vale il nominale: quantity è già in euro di nominale
+                        // (stessa base di bond_nominal in getAccounts), quindi 1 per unità.
+                        vals100[i] += q * (isBond ? 1.0 : price);
                     }
                 }
             } else {

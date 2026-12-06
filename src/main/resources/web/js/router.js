@@ -232,12 +232,15 @@ function renderPage(page) {
 }
 
 /* ─── Refresh after any transaction change ───────────────────────────────── */
-// Riallinea sidebar, lista transazioni e (se visibile) dashboard dopo una modifica alle transazioni.
+// Riallinea sidebar, lista transazioni e (se visibili) dashboard o resoconto dopo una modifica
+// alle transazioni. Il resoconto conta perché le sue righe aprono il modale della transazione:
+// senza, dopo il salvataggio mostrerebbe ancora i dati di prima.
 // Ricalcola anche le notifiche: aggiungere/modificare/eliminare una transazione può cambiare
 // il numero di "da verificare" o togliere il tag "phone", e il badge 🔔 deve seguirlo.
 async function refreshAfterTxChange() {
   updateSidebar();
   renderTransactions();
   if (currentPage === 'dashboard') renderDashboard();
+  if (currentPage === 'reports')   refreshReportKeepingState();
   refreshNotices();
 }

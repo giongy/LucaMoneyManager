@@ -2768,7 +2768,10 @@ function _loadReportConfig(r) {
 }
 
 // Esegue il resoconto attivo: recupera le transazioni filtrate e ne renderizza risultati e grafico.
-async function runReport() {
+// quiet: niente «⏳ Caricamento…» al posto dei risultati. Serve a refreshReportKeepingState, che
+// rifà il resoconto sotto gli occhi dell'utente: col segnaposto la pagina si accorcerebbe per un
+// attimo e perderebbe il punto in cui si era scesi.
+async function runReport(quiet = false) {
   const f         = _reportFilters || {};
   const groupby   = _reportGroupby   || 'none';
   const chartType = _reportChartType || 'none';
@@ -2802,7 +2805,7 @@ async function runReport() {
   if (f.has_attachment) filters.has_attachment = f.has_attachment;
 
   const resultsEl = document.getElementById('rResults');
-  if (resultsEl) resultsEl.innerHTML = `<div style="text-align:center;padding:40px;color:var(--txt3)">⏳ Caricamento…</div>`;
+  if (resultsEl && !quiet) resultsEl.innerHTML = `<div style="text-align:center;padding:40px;color:var(--txt3)">⏳ Caricamento…</div>`;
 
   let txs = await api.getTransactions(filters);
 
@@ -3749,6 +3752,32 @@ function _reportToggleGroup(i) {
   if (caret) caret.textContent = show ? '▾' : '▸';
 }
 
+// Rifà il resoconto aperto restando dov'eri: ogni gruppo torna aperto o chiuso com'era e la
+// pagina non torna in cima. La chiama refreshAfterTxChange: dopo aver corretto un movimento
+// aperto da qui — tipicamente una chiave # aggiunta dal gruppo «(senza chiave)» — il resoconto
+// deve mostrarlo subito, e riaprire il gruppo a ogni salvataggio renderebbe il lavoro
+// impraticabile.
+// ⚠️ I gruppi si riconoscono dal NOME, non da data-g: quello è il numero d'ordine, e l'ordine
+// (per netto) si sposta proprio quando un movimento cambia gruppo o importo.
+async function refreshReportKeepingState() {
+  if (!document.getElementById('rResults')?.childElementCount) return; // nessun resoconto eseguito
+  // Il nome è il testo nudo della prima cella: freccia, icona, pallino e «+N descrizioni» stanno
+  // in <span> e restano fuori — vale per tutti i raggruppamenti di renderReportResults.
+  const nome   = r => [...r.cells[0].childNodes].filter(n => n.nodeType === Node.TEXT_NODE)
+                       .map(n => n.textContent).join('').trim();
+  const aperto = r => r.querySelector('.r-caret')?.textContent === '▾';
+  const gruppi = () => document.querySelectorAll('#rResults tr.r-group');
+  const stato  = new Map([...gruppi()].map(r => [nome(r), aperto(r)]));
+  const pg  = document.getElementById('pg-reports');
+  const top = pg ? pg.scrollTop : 0;
+  await runReport(true);
+  gruppi().forEach(r => {
+    const era = stato.get(nome(r));
+    if (era !== undefined && era !== aperto(r)) _reportToggleGroup(r.dataset.g);
+  });
+  if (pg) pg.scrollTop = top;
+}
+
 // Formatta "YYYY-MM" in etichetta mese leggibile (es. "mag 2026").
 function _fmtMonth(yyyyMM) {
   if (!yyyyMM || !/^\d{4}-\d{2}$/.test(yyyyMM)) return yyyyMM || '—';
@@ -4114,7 +4143,7 @@ async function _runForecastSaldo() {
   const _lumpyGroups = [];
   const _lumpyByKey  = new Map();
   for (const e of lumpyEvents) {
-    const key = (e.category || '') + ' ' + (e.description || '');
+    const key = (e.category || '') + '\u0000' + (e.description || '');
     let g = _lumpyByKey.get(key);
     if (!g) {
       // ym della PRIMA occorrenza: lumpy_events arriva già ordinato per data dal backend,

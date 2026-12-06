@@ -175,6 +175,7 @@ public class ConfrontaQuery {
         for (int tx : ids.conSplit()) c.add(Map.entry("getTransactionSplits(" + tx + ")", () -> d.getTransactionSplits(tx)));
         for (String k : new String[]{"phone", "oneoff", "investment", "cardsettle"})
             c.add(Map.entry("getTransactionsWithTag(" + k + ")", () -> d.getTransactionsWithTag(k)));
+        c.add(Map.entry("getKeyedDescriptions", d::getKeyedDescriptions));
         c.add(Map.entry("getTags", d::getTags));
         c.add(Map.entry("getNotes", d::getNotes));
         c.add(Map.entry("getRangePresets", d::getRangePresets));

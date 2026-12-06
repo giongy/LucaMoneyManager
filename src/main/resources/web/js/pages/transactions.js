@@ -1194,10 +1194,17 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
     }
     const tutte = [...chiavi.values()];
 
-    // Toglie la prima chiave dal testo e mette `k` in testa. Se il testo era la sola chiave
-    // (o la sua parte scritta a metà), resta uno spazio dopo, pronto per continuare a scrivere.
+    // Toglie la prima chiave dal testo (con i soli spazi che la seguono: il resto, a capo
+    // compresi, resta com'era) e mette `k` in testa. Toglie anche un «#» rimasto solo in fondo:
+    // è chi ha cominciato a scrivere una chiave e poi ha scelto la chip — per descKey non è una
+    // chiave, e resterebbe appeso. Un «#» a metà testo invece è dell'utente, e non si tocca.
+    // Se il testo era la sola chiave, resta uno spazio dopo, pronto per continuare a scrivere.
+    const CHIAVE_E_SPAZI = new RegExp(DESC_KEY_RE.source + '[ \\t]*', 'u');
     const metti = k => {
-      const resto = desc.value.replace(DESC_KEY_RE, '').replace(/\s+/g, ' ').trim();
+      const resto = desc.value
+        .replace(CHIAVE_E_SPAZI, '')
+        .replace(/(?<![\p{L}\p{N}])#\s*$/u, '')
+        .trim();
       desc.value = `${k} ${resto}`;
       desc.focus();
       desc.setSelectionRange(desc.value.length, desc.value.length);

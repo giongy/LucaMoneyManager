@@ -2739,8 +2739,8 @@ async function _updateReportHeader(r) {
       description:'Per descrizione'
     };
     const viewL = { nested:' · movimenti aperti', list:' · solo la lista' };
-    const words = groupby === 'description' && f.desc_words?.length ? ` (contiene: ${f.desc_words.join(', ')})` : '';
-    chips.push(chip(`⊞ ${groupL[groupby] || groupby}${words}${viewL[f.view] || ''}`));
+    const descL = groupby === 'description' && _reportDescMatch(f) === 'contains' ? ` (anche se una contiene l'altra)` : '';
+    chips.push(chip(`⊞ ${groupL[groupby] || groupby}${descL}${viewL[f.view] || ''}`));
   }
 
   // Resoconto salvato → nome + Modifica. Filtro temporaneo (non salvato) → etichetta + Modifica:
@@ -2821,7 +2821,7 @@ async function runReport() {
     });
   }
 
-  renderReportResults(txs, groupby, chartType, catMap, f.view || 'groups', f.desc_words || []);
+  renderReportResults(txs, groupby, chartType, catMap, f.view || 'groups', _reportDescMatch(f));
 }
 
 // Modale crea/modifica resoconto: nome, filtri (periodo, conto, categoria, tag, ricerca),
@@ -2846,7 +2846,7 @@ async function showReportModal(reportId = null) {
   const sel = (val, opt) => val == opt ? ' selected' : '';
   _rmCats = categories.filter(c => c.type !== 'transfer');
   const initCats = _reportCatIds(f).map(id => _rmCats.find(c => c.id === id)).filter(Boolean);
-  const initDescWords = Array.isArray(f.desc_words) ? f.desc_words : [];
+  const initDescMatch = _reportDescMatch(f);
   // Se è salvato un range dinamico usalo; se ci sono date statiche = custom; altrimenti vuoto
   const initRange = f.range || (f.date_from || f.date_to ? 'custom' : '');
   const bodyHtml = `
@@ -2972,13 +2972,10 @@ async function showReportModal(reportId = null) {
       <div class="form-group" id="rmDescGroup" style="${initGroupby === 'description' ? '' : 'display:none'}">
         <label class="form-label">Descrizioni da unire</label>
         <select class="form-control" id="rmDescMode"
-                onchange="document.getElementById('rmDescWords').style.display = this.value === 'contains' ? '' : 'none'">
+                title="«regalo laura» unisce «rimborso regalo laura» e «regalo laura da mamma», non «regalo lucia»: una descrizione va nel gruppo di un'altra se ne contiene tutte le parole">
           <option value="same">Identiche</option>
-          <option value="contains"${initDescWords.length ? ' selected' : ''}>Che contengono una di queste parole</option>
+          <option value="contains"${sel(initDescMatch,'contains')}>Anche se una contiene l'altra</option>
         </select>
-        <input type="text" class="form-control" id="rmDescWords" style="margin-top:5px${initDescWords.length ? '' : ';display:none'}"
-               value="${esc(initDescWords.join(', '))}" placeholder="es. oktoberfest, monopattino" autocomplete="off"
-               title="Separate da virgola. Chi contiene una di queste parole va nel suo gruppo; il resto si unisce solo se identico.">
       </div>
     </div>
     ${tags.length ? `
@@ -3008,9 +3005,7 @@ async function showReportModal(reportId = null) {
       const groupby   = document.getElementById('rmGroupby')?.value   || 'none';
       const chartType = document.getElementById('rmChartType')?.value || 'none';
       const view      = document.getElementById('rmView')?.value      || 'groups';
-      const descWords = document.getElementById('rmDescMode')?.value === 'contains'
-        ? (document.getElementById('rmDescWords')?.value || '').split(',').map(w => w.trim()).filter(Boolean)
-        : [];
+      const descMatch = document.getElementById('rmDescMode')?.value || 'same';
       const tagIds        = [...document.querySelectorAll('#rmTagsSelector .tag-chip.selected')]
                               .map(el => parseInt(el.dataset.tagId));
       const hasAttachment = document.getElementById('rmHasAttachment')?.value || '';
@@ -3033,8 +3028,8 @@ async function showReportModal(reportId = null) {
       // Non è un filtro, ma il resoconto non ha una colonna sua per la vista e filters_json è il
       // posto dove sta già tutto il resto. Si salva solo quando cambia qualcosa rispetto a prima.
       if (groupby !== 'none' && view !== 'groups') filters.view = view;
-      // Senza parole "contiene" equivale a "identiche": non si salva niente.
-      if (groupby === 'description' && descWords.length) filters.desc_words = descWords;
+      // Come la vista: si salva solo se non è quella di default ("identiche").
+      if (groupby === 'description' && descMatch === 'contains') filters.desc_match = descMatch;
 
       _reportGroupby   = groupby;
       _reportChartType = chartType;
@@ -3088,6 +3083,56 @@ function _reportCatIds(f) {
   return f?.category_id ? [Number(f.category_id)] : [];
 }
 
+// Come si uniscono le descrizioni nel raggruppamento per descrizione: 'same' (identiche) o
+// 'contains' (anche se una contiene l'altra). `desc_words` è la forma della prima versione, con
+// le parole scelte a mano: chi l'aveva salvata voleva unire, e passa alla regola di adesso.
+function _reportDescMatch(f) {
+  return (f?.desc_match === 'contains' || f?.desc_words?.length) ? 'contains' : 'same';
+}
+
+// Chiave di una descrizione per la regola "una contiene l'altra": le sue parole, minuscole,
+// senza accenti e senza doppioni, in ordine alfabetico. Tutto ciò che non è lettera o cifra
+// separa: "oktoberfest - paypal da Stefano" → "da oktoberfest paypal stefano".
+function _descParole(s) {
+  const w = new Set((s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+    .split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  return [...w].sort().join(' ');
+}
+
+// Raggruppamento "anche se una contiene l'altra": una descrizione va nel gruppo di un'altra se
+// ne contiene TUTTE le parole, in qualsiasi ordine. «regalo laura» raccoglie «rimborso regalo
+// laura» e «regalo laura da mamma davide», ma non «regalo lucia»: una parola sola in comune non
+// basta, altrimenti "regalo" metterebbe insieme tutti i regali.
+// Se ne contiene più d'una, va con la più lunga (la più specifica; a pari lunghezza la prima in
+// ordine alfabetico) e da lì nel gruppo di quella: «regalo igor claudia» contiene «regalo igor»
+// e «igor», e finisce con tutte e due perché «regalo igor» sta già nel gruppo di «igor». Due
+// gruppi senza parentela non si fondono mai, nemmeno se una terza descrizione li contiene
+// entrambi: «regalo laura e lucia» va in uno solo dei due.
+// chiavi: chiavi di _descParole. Restituisce: chiave → chiave della radice del suo gruppo
+// (la descrizione più corta, contenuta in tutte le altre). La chiave vuota non ha gruppo.
+function _descRadici(chiavi) {
+  const lista = [...new Set(chiavi)].filter(Boolean)
+    .map(k => ({ k, w: k.split(' ') }))
+    .sort((a, b) => a.w.length - b.w.length || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+  const radice = new Map();
+  const perParola = new Map();   // parola → descrizioni già viste, cioè più corte, che la contengono
+  for (const d of lista) {
+    // Una descrizione più corta sta dentro d se tutte le sue parole sono fra quelle di d: si
+    // contano le parole in comune, passando solo per le descrizioni che ne hanno almeno una.
+    const comuni = new Map();
+    let dentro = null;
+    for (const w of d.w) for (const b of perParola.get(w) || []) {
+      const n = (comuni.get(b) || 0) + 1;
+      comuni.set(b, n);
+      if (n === b.w.length && (!dentro || b.w.length > dentro.w.length
+          || (b.w.length === dentro.w.length && b.k < dentro.k))) dentro = b;
+    }
+    radice.set(d.k, dentro ? radice.get(dentro.k) : d.k);
+    for (const w of d.w) { if (!perParola.has(w)) perParola.set(w, []); perParola.get(w).push(d); }
+  }
+  return radice;
+}
+
 // Chip di una categoria scelta nel modale resoconto: clic per toglierla.
 // Senza `.selected` di proposito: quella pieno-colore mette testo bianco sul colore della
 // categoria, illeggibile sulle tinte chiare. Qui ogni chip presente è già una scelta.
@@ -3139,8 +3184,9 @@ const _WEEKDAY_NAMES = ['Domenica','Lunedì','Martedì','Mercoledì','Giovedì',
 // view (solo con un raggruppamento): 'groups' = righe dei gruppi, chiuse; 'nested' = righe dei
 // gruppi con i loro movimenti sotto; 'list' = i soli movimenti, col grafico del raggruppamento.
 // In 'groups' e 'nested' un clic sulla riga di un gruppo apre o chiude i suoi movimenti.
-// descWords (solo per groupby 'description'): parole che uniscono descrizioni diverse.
-function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', descWords = []) {
+// descMatch (solo per groupby 'description'): 'same' = si uniscono le descrizioni identiche,
+// 'contains' = anche quelle che ne contengono un'altra (vedi _descRadici).
+function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', descMatch = 'same') {
   if (_reportChart) { _reportChart.destroy(); _reportChart = null; }
   const el = document.getElementById('rResults');
   if (!el) return;
@@ -3177,7 +3223,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
   // Righe dei movimenti sotto un gruppo. Gli importi cadono nelle colonne del gruppo:
   // 'ieN' = Entrate/Uscite/Netto, 'ie' = Entrate/Uscite, 'tot' = una colonna Totale.
   // hideDesc: la descrizione è già il nome del gruppo (raggruppamento per descrizione identica)
-  // e non si ripete. Nei gruppi uniti da una parola le descrizioni sono diverse, e si mostrano.
+  // e non si ripete. Nei gruppi che uniscono descrizioni diverse si mostra, riga per riga.
   const det = (list, i, layout, hideDesc = false) => list.map(t => {
     const a = effectiveAmt(t);
     let cells;
@@ -3543,22 +3589,26 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     // Stessa descrizione = stesso gruppo, senza badare a maiuscole e spazi: l'anticipo e il suo
     // rientro ("regalo emanuele monopattino") finiscono sulla stessa riga, col netto accanto.
     // In cima i gruppi col netto più grande in valore: per un prestito, quelli non ancora pareggiati.
-    // Con descWords ("contiene"): chi contiene una di quelle parole va nel gruppo della parola,
-    // anche se il resto della descrizione è diverso ("hotel oktoberfest" e "rimborso oktoberfest
-    // marco"); vince la prima parola dell'elenco. Le parole le sceglie l'utente perché unire da
-    // soli chi ha una parola in comune sbaglia: "pizza agbd" e "pizza u13" sono due cene diverse.
-    const words = descWords.map(w => w.trim()).filter(Boolean).map(w => ({ show: w, low: w.toLowerCase() }));
+    // Con descMatch 'contains' si uniscono anche le descrizioni che ne contengono un'altra («regalo
+    // laura» e «rimborso regalo laura»; regola in _descRadici): il gruppo prende il nome della più
+    // corta, quella contenuta in tutte le altre. Una descrizione senza parole (vuota, "???") non
+    // contiene niente e resta col solo criterio delle identiche.
+    const label = t => (t.description || '').trim().replace(/\s+/g, ' ');
+    let chiave = t => label(t).toLowerCase();
+    const nomi = new Map();   // chiave di _descParole → la prima descrizione vista, per il nome del gruppo
+    if (descMatch === 'contains') {
+      const parole = new Map(txs.map(t => [t, _descParole(label(t))]));
+      txs.forEach(t => { const p = parole.get(t); if (p && !nomi.has(p)) nomi.set(p, label(t)); });
+      const radici = _descRadici([...parole.values()]);
+      chiave = t => radici.get(parole.get(t)) || label(t).toLowerCase();
+    }
     const byD = {};
     txs.forEach(t => {
-      const label = (t.description || '').trim().replace(/\s+/g, ' ');
-      const low = label.toLowerCase();
-      const word = words.find(w => low.includes(w.low));
-      // Le chiavi delle parole hanno un prefisso: una descrizione identica alla parola non ci si mescola.
-      const k = word ? '\u0001' + word.low : low;
+      const lab = label(t), k = chiave(t);
       const a = effectiveAmt(t);
-      if (!byD[k]) byD[k] = word
-        ? {name: `… ${word.show} …`, byWord: true, income:0, expense:0, count:0, txs:[]}
-        : {name: label || '(senza descrizione)', income:0, expense:0, count:0, txs:[]};
+      if (!byD[k]) byD[k] = {name: nomi.get(k) || lab || '(senza descrizione)', descs: new Set(),
+                             income:0, expense:0, count:0, txs:[]};
+      byD[k].descs.add(lab.toLowerCase());
       byD[k].count++;
       byD[k].txs.push(t);
       if (t.type==='income')  byD[k].income  += a;
@@ -3573,11 +3623,12 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
       ${descs.map(g=>{const net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
-        <td${g.byWord ? ' title="Descrizioni che contengono questa parola"' : ''}>${G.caret}${esc(g.name)}</td><td class="text-right">${g.count}</td>
+        <td${g.descs.size > 1 ? ` title="Unisce le descrizioni che contengono «${esc(g.name)}»"` : ''}>${G.caret}${esc(g.name)}${g.descs.size > 1
+          ? `<span class="r-det-meta">+${g.descs.size - 1} ${g.descs.size === 2 ? 'descrizione' : 'descrizioni'}</span>` : ''}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN',!g.byWord)}`;}).join('')}
+          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN',g.descs.size <= 1)}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
         <td>Totale</td><td class="text-right">${txs.length}</td>
         <td class="text-right amount-income">${fmt.currency(totI)}</td>

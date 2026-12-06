@@ -17,6 +17,7 @@ let _reportFilters    = {};
 let _reportGroupby    = 'none';
 let _reportChartType  = 'none';
 let _reportChart      = null;
+let _rmCats           = [];   // categorie sceglibili nel modale aperto (per i chip di rmAddCategory)
 
 // Stato Previsione Saldo (era in transactions.js con FIXME)
 // histFromYm   = primo mese dello storico (incluso) → fino al mese precedente al corrente
@@ -2666,11 +2667,12 @@ async function _updateReportHeader(r) {
     : (_reportFilters || {});
 
   const accIds    = f.account_ids?.length ? f.account_ids : (f.account_id ? [f.account_id] : []);
+  const catIds    = _reportCatIds(f);
   const needPresets = f.range && f.range !== 'custom' && !RANGE_DEFAULTS.find(o => o.v === f.range);
 
   const [accounts, cats, tags, rangePresets] = await Promise.all([
     accIds.length   ? api.getAccounts()     : Promise.resolve([]),
-    f.category_id   ? api.getCategories()   : Promise.resolve([]),
+    catIds.length   ? api.getCategories()   : Promise.resolve([]),
     f.tag_ids?.length ? api.getTags()       : Promise.resolve([]),
     needPresets     ? api.getRangePresets() : Promise.resolve([]),
   ]);
@@ -2697,9 +2699,9 @@ async function _updateReportHeader(r) {
     chips.push(chip(`🏦 ${names.join(', ')}`));
   }
 
-  if (f.category_id) {
-    const cat = cats.find(c => c.id === f.category_id);
-    chips.push(chip(`🏷️ ${cat ? cat.name : f.category_id}`));
+  if (catIds.length) {
+    const names = catIds.map(id => cats.find(c => c.id === id)?.name || id);
+    chips.push(chip(`🏷️ ${names.join(', ')}`));
   }
 
   if (f.tag_ids?.length) {
@@ -2772,14 +2774,15 @@ async function runReport() {
   if (f.account_ids?.length) filters.account_ids = f.account_ids;
   else if (f.account_id)    filters.account_id  = f.account_id; // backward compat
   if (f.type)           filters.type           = f.type;
-  if (f.category_id) {
-    // Espande la categoria selezionata ai suoi figli (se è una categoria padre)
-    const children = catList.filter(c => c.parent_id === f.category_id).map(c => c.id);
-    if (children.length) {
-      filters.category_ids = [f.category_id, ...children];
-    } else {
-      filters.category_id = f.category_id;
-    }
+  const catIds = _reportCatIds(f);
+  if (catIds.length) {
+    // Ogni categoria scelta porta con sé le sue figlie (se è una categoria padre).
+    // Una sola categoria senza figlie resta `category_id`, come prima dei resoconti a più
+    // categorie: la query è la stessa, ma così quei resoconti non cambiano nemmeno di forma.
+    const sel = new Set(catIds);
+    const ids = [...sel, ...catList.filter(c => sel.has(c.parent_id) && !sel.has(c.id)).map(c => c.id)];
+    if (ids.length > 1) filters.category_ids = ids;
+    else                filters.category_id  = ids[0];
   }
   if (f.search)         filters.search         = f.search;
   if (f.has_attachment) filters.has_attachment = f.has_attachment;
@@ -2830,6 +2833,8 @@ async function showReportModal(reportId = null) {
   }
 
   const sel = (val, opt) => val == opt ? ' selected' : '';
+  _rmCats = categories.filter(c => c.type !== 'transfer');
+  const initCats = _reportCatIds(f).map(id => _rmCats.find(c => c.id === id)).filter(Boolean);
   // Se è salvato un range dinamico usalo; se ci sono date statiche = custom; altrimenti vuoto
   const initRange = f.range || (f.date_from || f.date_to ? 'custom' : '');
   const bodyHtml = `
@@ -2879,12 +2884,13 @@ async function showReportModal(reportId = null) {
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">Categoria</label>
-        <select class="form-control" id="rmCategory">
-          <option value="">Tutte</option>
-          ${categories.filter(c=>c.type!=='transfer').map(c=>
-            `<option value="${c.id}"${sel(f.category_id,c.id)}>${c.parent_id?'└ ':''}${c.icon} ${c.name}</option>`).join('')}
+        <label class="form-label">Categorie <span style="color:var(--txt3);font-weight:400">(nessuna = tutte)</span></label>
+        <select class="form-control" id="rmCategory" onchange="rmAddCategory(this)">
+          <option value="">+ Aggiungi categoria…</option>
+          ${_rmCats.map(c=>
+            `<option value="${c.id}">${c.parent_id?'└ ':''}${esc(c.icon||'')} ${esc(c.name)}</option>`).join('')}
         </select>
+        <div id="rmCatChips" style="display:flex;flex-wrap:wrap;gap:5px">${initCats.map(_rmCatChipHtml).join('')}</div>
       </div>
       <div class="form-group">
         <label class="form-label">Descrizione</label>
@@ -2962,7 +2968,8 @@ async function showReportModal(reportId = null) {
                            .map(el => parseInt(el.dataset.accId));
       const type      = document.getElementById('rmType')?.value      || '';
       const reconc    = document.getElementById('rmReconciled')?.value;
-      const catId     = document.getElementById('rmCategory')?.value  || '';
+      const catIds    = [...document.querySelectorAll('#rmCatChips [data-cat-id]')]
+                           .map(el => parseInt(el.dataset.catId));
       const search    = document.getElementById('rmSearch')?.value    || '';
       const amtOp     = document.getElementById('rmAmtOp')?.value     || '';
       const amtVal    = parseFloat(document.getElementById('rmAmtVal')?.value);
@@ -2984,7 +2991,7 @@ async function showReportModal(reportId = null) {
       }
       if (accountIds.length) filters.account_ids = accountIds;
       if (type)           filters.type           = type;
-      if (catId)          filters.category_id    = parseInt(catId);
+      if (catIds.length)  filters.category_ids   = catIds;
       if (search)         filters.search         = search;
       if (hasAttachment)  filters.has_attachment = hasAttachment;
 
@@ -3030,6 +3037,33 @@ async function showReportModal(reportId = null) {
     'modal-wide'
   );
   setTimeout(() => { const e = document.getElementById('rmName'); if (e) { e.focus(); e.select(); } }, 60);
+}
+
+// Categorie di un resoconto, sempre come array di id. Prima se ne poteva scegliere una sola
+// (`category_id`): i resoconti salvati allora restano validi così come sono, e passano a
+// `category_ids` la prima volta che si salvano dal modale.
+function _reportCatIds(f) {
+  if (Array.isArray(f?.category_ids) && f.category_ids.length) return f.category_ids.map(Number);
+  return f?.category_id ? [Number(f.category_id)] : [];
+}
+
+// Chip di una categoria scelta nel modale resoconto: clic per toglierla.
+// Senza `.selected` di proposito: quella pieno-colore mette testo bianco sul colore della
+// categoria, illeggibile sulle tinte chiare. Qui ogni chip presente è già una scelta.
+function _rmCatChipHtml(c) {
+  return `<span class="tag-chip" style="--tc:${esc(c.color||'var(--accent)')};margin-top:5px" data-cat-id="${c.id}"
+    onclick="this.remove()" title="Clic per togliere">${esc(c.icon||'')} ${esc(c.name)} ✕</span>`;
+}
+
+// Aggiunge la categoria scelta nella tendina come chip, poi riporta la tendina su
+// "+ Aggiungi": la tendina serve solo a scegliere, l'elenco del resoconto sono i chip.
+function rmAddCategory(selEl) {
+  const id = parseInt(selEl.value);
+  selEl.value = '';
+  const box = document.getElementById('rmCatChips');
+  if (!id || !box || box.querySelector(`[data-cat-id="${id}"]`)) return;
+  const c = _rmCats.find(x => x.id === id);
+  if (c) box.insertAdjacentHTML('beforeend', _rmCatChipHtml(c));
 }
 
 // Mostra/nasconde i campi data personalizzati nel modale resoconto quando il range è "custom".

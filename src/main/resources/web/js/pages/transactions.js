@@ -381,12 +381,9 @@ function saveTxFiltersAsReport() {
   }
   if (txFilters.type)         f.type        = txFilters.type;
   if (txFilters.account_id)   f.account_id  = parseInt(txFilters.account_id);
-  if (txFilters.category_id)  f.category_id = parseInt(txFilters.category_id);
-  // I resoconti hanno una sola categoria (il loro modale ha un select singolo): una selezione
-  // multipla non è rappresentabile e verrebbe persa in silenzio, salvando un resoconto più
-  // largo di quello che si vede a schermo. Meglio dirlo.
-  if (txFilters.category_ids?.length)
-    toast('Il filtro su più categorie non si può salvare in un resoconto: verrà salvato senza filtro categoria', 'error');
+  // La voce "N categorie minori" porta più categorie: i resoconti le accettano così come sono.
+  if (txFilters.category_ids?.length) f.category_ids = txFilters.category_ids.map(Number);
+  else if (txFilters.category_id)     f.category_id  = parseInt(txFilters.category_id);
   if (txFilters.tag_id)        f.tag_ids        = [parseInt(txFilters.tag_id)];
   if (txFilters.search)        f.search         = txFilters.search;
   if (txFilters.has_attachment) f.has_attachment = txFilters.has_attachment;

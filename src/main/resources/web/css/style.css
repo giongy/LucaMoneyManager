@@ -2056,6 +2056,13 @@ button.te-reset-btn:hover { opacity:1; color:var(--accent); }
 .r-detail > td:first-child { padding-left:26px; }
 .r-det-date { color:var(--txt2); margin-right:6px; font-variant-numeric:tabular-nums; }
 .r-det-meta { color:var(--txt3); margin-left:6px; }
+/* 🔗 "Unisci a…" sulle righe del raggruppamento per descrizione: discreto finché non serve,
+   ma sempre visibile (da telefono non c'è hover per farlo comparire). */
+.r-join { margin-left:6px; padding:0 3px; border:0; background:none; cursor:pointer; font-size:11px; opacity:.3; }
+.r-group:hover .r-join { opacity:.75; }
+.r-join:hover { opacity:1; }
+.r-join-row { display:grid; grid-template-columns:1fr minmax(200px,45%); gap:10px; align-items:center;
+              padding:7px 0; border-bottom:1px solid var(--border); }
 
 /* ─── Colori importo ─────────────────────────────────────────────────────── */
 .amount-income   { color:var(--income);  font-weight:600; }

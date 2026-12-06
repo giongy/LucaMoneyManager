@@ -2735,9 +2735,11 @@ async function _updateReportHeader(r) {
     const groupL = {
       year:'Per anno', quarter:'Per trimestre', month:'Per mese', weekday:'Per giorno settimana',
       category:'Per categoria', category_parent:'Per categoria padre',
-      account:'Per conto', tag:'Per tag', type:'Per tipo', amount_bucket:'Per fascia importo'
+      account:'Per conto', tag:'Per tag', type:'Per tipo', amount_bucket:'Per fascia importo',
+      description:'Per descrizione'
     };
-    chips.push(chip(`⊞ ${groupL[groupby] || groupby}`));
+    const viewL = { nested:' · movimenti aperti', list:' · solo la lista' };
+    chips.push(chip(`⊞ ${groupL[groupby] || groupby}${viewL[f.view] || ''}`));
   }
 
   // Resoconto salvato → nome + Modifica. Filtro temporaneo (non salvato) → etichetta + Modifica:
@@ -2818,7 +2820,7 @@ async function runReport() {
     });
   }
 
-  renderReportResults(txs, groupby, chartType, catMap);
+  renderReportResults(txs, groupby, chartType, catMap, f.view || 'groups');
 }
 
 // Modale crea/modifica resoconto: nome, filtri (periodo, conto, categoria, tag, ricerca),
@@ -2927,7 +2929,7 @@ async function showReportModal(reportId = null) {
       </div>
       <div class="form-group">
         <label class="form-label">Raggruppa per</label>
-        <select class="form-control" id="rmGroupby">
+        <select class="form-control" id="rmGroupby" onchange="document.getElementById('rmViewGroup').style.display = this.value === 'none' ? 'none' : ''">
           <option value="none">Nessuno (lista)</option>
           <optgroup label="Tempo">
             <option value="year"${sel(initGroupby,'year')}>Anno</option>
@@ -2942,6 +2944,7 @@ async function showReportModal(reportId = null) {
             <option value="tag"${sel(initGroupby,'tag')}>Tag</option>
             <option value="type"${sel(initGroupby,'type')}>Tipo</option>
             <option value="amount_bucket"${sel(initGroupby,'amount_bucket')}>Fascia importo</option>
+            <option value="description"${sel(initGroupby,'description')}>Descrizione</option>
           </optgroup>
         </select>
       </div>
@@ -2954,6 +2957,14 @@ async function showReportModal(reportId = null) {
           <option value="line"${sel(initChartType,'line')}>Linea</option>
           <option value="area"${sel(initChartType,'area')}>Area</option>
           <option value="pie"${sel(initChartType,'pie')}>Torta</option>
+        </select>
+      </div>
+      <div class="form-group" id="rmViewGroup" style="${initGroupby === 'none' ? 'display:none' : ''}">
+        <label class="form-label">Movimenti</label>
+        <select class="form-control" id="rmView">
+          <option value="groups">Nei gruppi, chiusi</option>
+          <option value="nested"${sel(f.view,'nested')}>Nei gruppi, aperti</option>
+          <option value="list"${sel(f.view,'list')}>Solo la lista, senza gruppi</option>
         </select>
       </div>
     </div>
@@ -2983,6 +2994,7 @@ async function showReportModal(reportId = null) {
       const amtVal    = parseFloat(document.getElementById('rmAmtVal')?.value);
       const groupby   = document.getElementById('rmGroupby')?.value   || 'none';
       const chartType = document.getElementById('rmChartType')?.value || 'none';
+      const view      = document.getElementById('rmView')?.value      || 'groups';
       const tagIds        = [...document.querySelectorAll('#rmTagsSelector .tag-chip.selected')]
                               .map(el => parseInt(el.dataset.tagId));
       const hasAttachment = document.getElementById('rmHasAttachment')?.value || '';
@@ -3002,6 +3014,9 @@ async function showReportModal(reportId = null) {
       if (catIds.length)  filters.category_ids   = catIds;
       if (search)         filters.search         = search;
       if (hasAttachment)  filters.has_attachment = hasAttachment;
+      // Non è un filtro, ma il resoconto non ha una colonna sua per la vista e filters_json è il
+      // posto dove sta già tutto il resto. Si salva solo quando cambia qualcosa rispetto a prima.
+      if (groupby !== 'none' && view !== 'groups') filters.view = view;
 
       _reportGroupby   = groupby;
       _reportChartType = chartType;
@@ -3096,7 +3111,10 @@ const _WEEKDAY_NAMES = ['Domenica','Lunedì','Martedì','Mercoledì','Giovedì',
 
 // Renderizza i risultati di un resoconto: tabella transazioni + eventuale aggregazione per gruppo
 // (categoria/conto/tag/mese) e grafico (barre/torta/linea) secondo la configurazione.
-function renderReportResults(txs, groupby, chartType, catMap) {
+// view (solo con un raggruppamento): 'groups' = righe dei gruppi, chiuse; 'nested' = righe dei
+// gruppi con i loro movimenti sotto; 'list' = i soli movimenti, col grafico del raggruppamento.
+// In 'groups' e 'nested' un clic sulla riga di un gruppo apre o chiude i suoi movimenti.
+function renderReportResults(txs, groupby, chartType, catMap, view = 'groups') {
   if (_reportChart) { _reportChart.destroy(); _reportChart = null; }
   const el = document.getElementById('rResults');
   if (!el) return;
@@ -3118,6 +3136,65 @@ function renderReportResults(txs, groupby, chartType, catMap) {
     ? (t.filtered_split_category_id || t.category_id || 0)
     : (t.category_id || 0);
 
+  // ─── Gruppi apribili ────────────────────────────────────────────────────
+  // grp(list) va chiamata una volta per riga di gruppo: dà gli attributi della riga e la freccia,
+  // e il numero che lega la riga alle righe dei suoi movimenti (det). Un gruppo vuoto (giorno o
+  // fascia senza movimenti) non ha niente da aprire: niente freccia, niente clic.
+  const open = view === 'nested';
+  let groupSeq = 0;
+  const grp = list => {
+    const i = groupSeq++;
+    if (!list.length) return { i, attrs: '', caret: '' };
+    return { i, attrs: `class="r-group" data-g="${i}" onclick="_reportToggleGroup(${i})" title="Clic per aprire o chiudere i movimenti"`,
+             caret: `<span class="r-caret">${open ? '▾' : '▸'}</span>` };
+  };
+  // Righe dei movimenti sotto un gruppo. Gli importi cadono nelle colonne del gruppo:
+  // 'ieN' = Entrate/Uscite/Netto, 'ie' = Entrate/Uscite, 'tot' = una colonna Totale.
+  // Nel raggruppamento per descrizione la descrizione è già il nome del gruppo, e non si ripete.
+  const det = (list, i, layout) => list.map(t => {
+    const a = effectiveAmt(t);
+    let cells;
+    if (layout === 'tot') {
+      cells = `<td class="text-right amount-${t.type}">${t.type==='expense'?'-':''}${fmt.currency(a)}</td>`;
+    } else {
+      cells = `<td class="text-right amount-income">${t.type==='income' ? fmt.currency(a) : ''}</td>
+        <td class="text-right amount-expense">${t.type==='expense' ? fmt.currency(a) : ''}</td>`;
+      if (layout === 'ieN') cells += `<td class="text-right r-det-meta">${t.type==='transfer' ? '⇄ ' + fmt.currency(a) : ''}</td>`;
+    }
+    const desc = groupby === 'description' ? '' : ` ${esc(t.description||'—')}`;
+    return `<tr class="r-detail" data-g="${i}"${open ? '' : ' style="display:none"'} onclick="editTx(${t.id})" title="Apri la transazione">
+      <td><span class="r-det-date">${fmt.date(t.date)}</span>${desc}
+        <span class="r-det-meta">${esc(effectiveCatIcon(t))} ${esc(effectiveCatName(t))} · ${esc(t.account_name||'—')}</span></td>
+      <td></td>${cells}</tr>`;
+  }).join('');
+
+  // Lista estesa dei movimenti: è la vista senza raggruppamento, e la vista 'list' di tutti gli altri.
+  const listTable = () => {
+    const totI = txs.filter(t=>t.type==='income').reduce((s,t)=>s+effectiveAmt(t),0);
+    const totE = txs.filter(t=>t.type==='expense').reduce((s,t)=>s+effectiveAmt(t),0);
+    const net  = totI - totE;
+    return `<table><thead><tr>
+      <th>Data</th><th>Descrizione</th><th>Tag</th><th>Categoria</th><th>Conto</th>
+      <th class="text-right">Importo</th><th>Tipo</th></tr></thead><tbody>
+      ${txs.map(t=>{
+        const isSplitFiltered = t.filtered_split_amount != null;
+        const dispAmt = effectiveAmt(t);
+        return `<tr style="cursor:pointer" onclick="editTx(${t.id})">
+        <td>${fmt.date(t.date)}</td>
+        <td class="td-main">${esc(t.description||'—')}${isSplitFiltered ? ` <span style="font-size:10px;opacity:.5" title="Totale transazione: ${fmt.currency(t.amount)}">(tot. ${fmt.currency(t.amount)})</span>` : ''}</td>
+        <td class="td-tags">${(t.tags&&t.tags.length)?t.tags.map(tg=>`<span class="tag-inline" style="--tc:${esc(tg.color)}">${esc(tg.name)}</span>`).join(''):''}</td>
+        <td>${esc(effectiveCatIcon(t))} ${esc(effectiveCatName(t))}${isSplitFiltered ? ' <span style="font-size:10px;opacity:.5">(÷)</span>' : ''}</td>
+        <td>${esc(t.account_name||'—')}</td>
+        <td class="text-right amount-${t.type}">${t.type==='expense'?'-':''}${fmt.currency(dispAmt)}</td>
+        <td><span class="badge badge-${t.type}">${t.type==='income'?'Entrata':t.type==='expense'?'Uscita':'Trasf.'}</span></td>
+        </tr>`;}).join('')}
+      <tr style="border-top:2px solid var(--border);font-weight:700">
+        <td colspan="5">Totale</td>
+        <td class="text-right" style="color:${net>=0?'var(--income)':'var(--expense)'}">${fmt.currency(net)}</td>
+        <td></td>
+      </tr></tbody></table>`;
+  };
+
   let tableHtml = '', chartData = null;
   const cc = chartColors();
 
@@ -3127,8 +3204,9 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       const k = t.date?.slice(0, 7);
       if (!k) return;
       const a = effectiveAmt(t);
-      if (!byM[k]) byM[k] = {income:0,expense:0,count:0};
+      if (!byM[k]) byM[k] = {income:0,expense:0,count:0,txs:[]};
       byM[k].count++;
+      byM[k].txs.push(t);
       if (t.type==='income')  byM[k].income  += a;
       if (t.type==='expense') byM[k].expense += a;
     });
@@ -3139,12 +3217,12 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       <th>Mese</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
-      ${months.map(m=>{const g=byM[m],net=g.income-g.expense;return`<tr>
-        <td>${_fmtMonth(m)}</td><td class="text-right">${g.count}</td>
+      ${months.map(m=>{const g=byM[m],net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}${_fmtMonth(m)}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(net)}</td></tr>`;}).join('')}
+          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
         <td>Totale</td><td class="text-right">${txs.length}</td>
         <td class="text-right amount-income">${fmt.currency(totI)}</td>
@@ -3165,8 +3243,9 @@ function renderReportResults(txs, groupby, chartType, catMap) {
     txs.forEach(t => {
       const k = effectiveCatId(t);
       const a = effectiveAmt(t);
-      if (!byC[k]) byC[k]={name:effectiveCatName(t),icon:effectiveCatIcon(t),color:t.category_color||'var(--txt3)',total:0,count:0};
+      if (!byC[k]) byC[k]={name:effectiveCatName(t),icon:effectiveCatIcon(t),color:t.category_color||'var(--txt3)',total:0,count:0,txs:[]};
       byC[k].count++;
+      byC[k].txs.push(t);
       if (t.type==='income')  byC[k].total += a;
       if (t.type==='expense') byC[k].total -= a;
     });
@@ -3174,11 +3253,11 @@ function renderReportResults(txs, groupby, chartType, catMap) {
     tableHtml = `<table><thead><tr>
       <th>Categoria</th><th class="text-right">N.</th><th class="text-right">Totale</th>
       </tr></thead><tbody>
-      ${cats.map(([,g])=>`<tr>
-        <td><span style="color:${esc(g.color)}">${esc(g.icon)}</span> ${esc(g.name)}</td>
+      ${cats.map(([,g])=>{const G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}<span style="color:${esc(g.color)}">${esc(g.icon)}</span> ${esc(g.name)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right" style="font-weight:600;color:${g.total>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(Math.abs(g.total))}</td></tr>`).join('')}
+          ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
       </tbody></table>`;
     if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
       labels:cats.map(([,g])=>`${g.icon} ${g.name}`),
@@ -3194,8 +3273,9 @@ function renderReportResults(txs, groupby, chartType, catMap) {
     txs.forEach(t => {
       const k = t.account_id;
       const a = effectiveAmt(t);
-      if (!byA[k]) byA[k]={name:t.account_name||'—',color:t.account_color||'var(--accent)',income:0,expense:0,count:0};
+      if (!byA[k]) byA[k]={name:t.account_name||'—',color:t.account_color||'var(--accent)',income:0,expense:0,count:0,txs:[]};
       byA[k].count++;
+      byA[k].txs.push(t);
       if (t.type==='income')  byA[k].income  += a;
       if (t.type==='expense') byA[k].expense += a;
     });
@@ -3204,13 +3284,13 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       <th>Conto</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th><th class="text-right">Netto</th>
       </tr></thead><tbody>
-      ${accs.map(([,g])=>{const net=g.income-g.expense;return`<tr>
-        <td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.name)}</td>
+      ${accs.map(([,g])=>{const net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.name)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(net)}</td></tr>`;}).join('')}
+          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       </tbody></table>`;
     if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
       labels:accs.map(([,g])=>g.name),
@@ -3231,8 +3311,9 @@ function renderReportResults(txs, groupby, chartType, catMap) {
     txs.forEach(t => {
       const k = keyFn(t); if (!k) return;
       const a = effectiveAmt(t);
-      if (!byK[k]) byK[k]={income:0,expense:0,count:0};
+      if (!byK[k]) byK[k]={income:0,expense:0,count:0,txs:[]};
       byK[k].count++;
+      byK[k].txs.push(t);
       if (t.type==='income')  byK[k].income  += a;
       if (t.type==='expense') byK[k].expense += a;
     });
@@ -3243,12 +3324,12 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       <th>${isYear?'Anno':'Trimestre'}</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
-      ${keys.map(k=>{const g=byK[k],net=g.income-g.expense;return`<tr>
-        <td>${k}</td><td class="text-right">${g.count}</td>
+      ${keys.map(k=>{const g=byK[k],net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}${k}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(net)}</td></tr>`;}).join('')}
+          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
         <td>Totale</td><td class="text-right">${txs.length}</td>
         <td class="text-right amount-income">${fmt.currency(totI)}</td>
@@ -3265,12 +3346,13 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       ]};
 
   } else if (groupby === 'weekday') {
-    const byW = Array.from({length:7},()=>({income:0,expense:0,count:0}));
+    const byW = Array.from({length:7},()=>({income:0,expense:0,count:0,txs:[]}));
     txs.forEach(t => {
       if (!t.date) return;
       const d = new Date(t.date).getDay();
       const a = effectiveAmt(t);
       byW[d].count++;
+      byW[d].txs.push(t);
       if (t.type==='income')  byW[d].income  += a;
       if (t.type==='expense') byW[d].expense += a;
     });
@@ -3280,12 +3362,12 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       <th>Giorno</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
-      ${order.map(i=>{const g=byW[i],net=g.income-g.expense;return`<tr>
-        <td>${_WEEKDAY_NAMES[i]}</td><td class="text-right">${g.count}</td>
+      ${order.map(i=>{const g=byW[i],net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}${_WEEKDAY_NAMES[i]}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(net)}</td></tr>`;}).join('')}
+          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       </tbody></table>`;
     if (chartType==='bar'||chartType==='hbar'||chartType==='line'||chartType==='area') chartData={
       type:(chartType==='bar'||chartType==='hbar')?'bar':'line',
@@ -3297,19 +3379,19 @@ function renderReportResults(txs, groupby, chartType, catMap) {
 
   } else if (groupby === 'tag') {
     const byT = {};
-    let untagged = {name:'(senza tag)',color:'var(--txt3)',total:0,count:0};
+    let untagged = {name:'(senza tag)',color:'var(--txt3)',total:0,count:0,txs:[]};
     txs.forEach(t => {
       const a = effectiveAmt(t);
       const signed = t.type==='income' ? a : (t.type==='expense' ? -a : 0);
       const tagList = t.tags || [];
       if (!tagList.length) {
-        untagged.count++; untagged.total += signed;
+        untagged.count++; untagged.total += signed; untagged.txs.push(t);
         return;
       }
       tagList.forEach(tag => {
         const k = tag.id;
-        if (!byT[k]) byT[k]={name:tag.name||'—',color:tag.color||'var(--accent)',total:0,count:0};
-        byT[k].count++; byT[k].total += signed;
+        if (!byT[k]) byT[k]={name:tag.name||'—',color:tag.color||'var(--accent)',total:0,count:0,txs:[]};
+        byT[k].count++; byT[k].total += signed; byT[k].txs.push(t);
       });
     });
     const tagsArr = Object.entries(byT).map(([,g])=>g).concat(untagged.count?[untagged]:[])
@@ -3317,11 +3399,11 @@ function renderReportResults(txs, groupby, chartType, catMap) {
     tableHtml = `<table><thead><tr>
       <th>Tag</th><th class="text-right">N.</th><th class="text-right">Totale</th>
       </tr></thead><tbody>
-      ${tagsArr.map(g=>`<tr>
-        <td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.name)}</td>
+      ${tagsArr.map(g=>{const G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.name)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right" style="font-weight:600;color:${g.total>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(Math.abs(g.total))}</td></tr>`).join('')}
+          ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
       </tbody></table>
       <p style="font-size:var(--fs-xs,10px);color:var(--txt3);margin-top:6px">Nota: le transazioni con più tag contano una volta per tag.</p>`;
     if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
@@ -3345,8 +3427,9 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       const icon = parent?.icon || effectiveCatIcon(t) || '';
       const color = parent?.color || t.category_color || 'var(--txt3)';
       const a = effectiveAmt(t);
-      if (!byP[k]) byP[k]={name,icon,color,total:0,count:0};
+      if (!byP[k]) byP[k]={name,icon,color,total:0,count:0,txs:[]};
       byP[k].count++;
+      byP[k].txs.push(t);
       if (t.type==='income')  byP[k].total += a;
       if (t.type==='expense') byP[k].total -= a;
     });
@@ -3354,11 +3437,11 @@ function renderReportResults(txs, groupby, chartType, catMap) {
     tableHtml = `<table><thead><tr>
       <th>Categoria padre</th><th class="text-right">N.</th><th class="text-right">Totale</th>
       </tr></thead><tbody>
-      ${parents.map(([,g])=>`<tr>
-        <td><span style="color:${esc(g.color)}">${esc(g.icon)}</span> ${esc(g.name)}</td>
+      ${parents.map(([,g])=>{const G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}<span style="color:${esc(g.color)}">${esc(g.icon)}</span> ${esc(g.name)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right" style="font-weight:600;color:${g.total>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(Math.abs(g.total))}</td></tr>`).join('')}
+          ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
       </tbody></table>`;
     if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
       labels:parents.map(([,g])=>`${g.icon} ${g.name}`),
@@ -3370,25 +3453,26 @@ function renderReportResults(txs, groupby, chartType, catMap) {
         backgroundColor:parents.map(([,g])=>g.color),borderWidth:0}]};
 
   } else if (groupby === 'type') {
-    const byT = {income:{label:'Entrate',color:'#3fb950',total:0,count:0},
-                 expense:{label:'Uscite',color:'#f85149',total:0,count:0},
-                 transfer:{label:'Trasferimenti',color:'#7c6cff',total:0,count:0}};
+    const byT = {income:{label:'Entrate',color:'#3fb950',total:0,count:0,txs:[]},
+                 expense:{label:'Uscite',color:'#f85149',total:0,count:0,txs:[]},
+                 transfer:{label:'Trasferimenti',color:'#7c6cff',total:0,count:0,txs:[]}};
     txs.forEach(t => {
       const a = effectiveAmt(t);
       const k = t.type;
       if (!byT[k]) return;
       byT[k].count++;
+      byT[k].txs.push(t);
       byT[k].total += a;
     });
     const arr = Object.entries(byT).filter(([,g])=>g.count>0);
     tableHtml = `<table><thead><tr>
       <th>Tipo</th><th class="text-right">N.</th><th class="text-right">Totale</th>
       </tr></thead><tbody>
-      ${arr.map(([,g])=>`<tr>
-        <td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.label)}</td>
+      ${arr.map(([,g])=>{const G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.label)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right" style="font-weight:600;color:${esc(g.color)}">
-          ${fmt.currency(g.total)}</td></tr>`).join('')}
+          ${fmt.currency(g.total)}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
       </tbody></table>`;
     if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
       labels:arr.map(([,g])=>g.label),
@@ -3400,13 +3484,14 @@ function renderReportResults(txs, groupby, chartType, catMap) {
         backgroundColor:arr.map(([,g])=>g.color),borderWidth:0}]};
 
   } else if (groupby === 'amount_bucket') {
-    const buckets = _AMT_BUCKETS.map(b=>({...b,income:0,expense:0,count:0}));
+    const buckets = _AMT_BUCKETS.map(b=>({...b,income:0,expense:0,count:0,txs:[]}));
     txs.forEach(t => {
       const a = effectiveAmt(t);
       const abs = Math.abs(a);
       const b = buckets.find(b => abs >= b.min && abs < b.max);
       if (!b) return;
       b.count++;
+      b.txs.push(t);
       if (t.type==='income')  b.income  += a;
       if (t.type==='expense') b.expense += a;
     });
@@ -3414,11 +3499,11 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       <th>Fascia importo</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       </tr></thead><tbody>
-      ${buckets.map(b=>`<tr>
-        <td>${esc(b.label)}</td><td class="text-right">${b.count}</td>
+      ${buckets.map(b=>{const G=grp(b.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}${esc(b.label)}</td><td class="text-right">${b.count}</td>
         <td class="text-right amount-income">${b.income?fmt.currency(b.income):''}</td>
         <td class="text-right amount-expense">${b.expense?fmt.currency(b.expense):''}</td>
-        </tr>`).join('')}
+        </tr>${det(b.txs,G.i,'ie')}`;}).join('')}
       </tbody></table>`;
     if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
       labels:buckets.map(b=>b.label),
@@ -3427,31 +3512,55 @@ function renderReportResults(txs, groupby, chartType, catMap) {
         {label:'Uscite', data:buckets.map(b=>b.expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,borderRadius:4},
       ]};
 
-  } else {
-    const totI = txs.filter(t=>t.type==='income').reduce((s,t)=>s+effectiveAmt(t),0);
-    const totE = txs.filter(t=>t.type==='expense').reduce((s,t)=>s+effectiveAmt(t),0);
-    const net  = totI - totE;
+  } else if (groupby === 'description') {
+    // Stessa descrizione = stesso gruppo, senza badare a maiuscole e spazi: l'anticipo e il suo
+    // rientro ("regalo emanuele monopattino") finiscono sulla stessa riga, col netto accanto.
+    // In cima i gruppi col netto più grande in valore: per un prestito, quelli non ancora pareggiati.
+    const byD = {};
+    txs.forEach(t => {
+      const label = (t.description || '').trim().replace(/\s+/g, ' ');
+      const k = label.toLowerCase();
+      const a = effectiveAmt(t);
+      if (!byD[k]) byD[k] = {name: label || '(senza descrizione)', income:0, expense:0, count:0, txs:[]};
+      byD[k].count++;
+      byD[k].txs.push(t);
+      if (t.type==='income')  byD[k].income  += a;
+      if (t.type==='expense') byD[k].expense += a;
+    });
+    const descs = Object.values(byD).sort((a,b) =>
+      Math.abs(b.income-b.expense) - Math.abs(a.income-a.expense) || (b.income+b.expense) - (a.income+a.expense));
+    const totI = descs.reduce((s,g)=>s+g.income,0);
+    const totE = descs.reduce((s,g)=>s+g.expense,0);
     tableHtml = `<table><thead><tr>
-      <th>Data</th><th>Descrizione</th><th>Tag</th><th>Categoria</th><th>Conto</th>
-      <th class="text-right">Importo</th><th>Tipo</th></tr></thead><tbody>
-      ${txs.map(t=>{
-        const isSplitFiltered = t.filtered_split_amount != null;
-        const dispAmt = effectiveAmt(t);
-        return `<tr style="cursor:pointer" onclick="editTx(${t.id})">
-        <td>${fmt.date(t.date)}</td>
-        <td class="td-main">${esc(t.description||'—')}${isSplitFiltered ? ` <span style="font-size:10px;opacity:.5" title="Totale transazione: ${fmt.currency(t.amount)}">(tot. ${fmt.currency(t.amount)})</span>` : ''}</td>
-        <td class="td-tags">${(t.tags&&t.tags.length)?t.tags.map(tg=>`<span class="tag-inline" style="--tc:${esc(tg.color)}">${esc(tg.name)}</span>`).join(''):''}</td>
-        <td>${esc(effectiveCatIcon(t))} ${esc(effectiveCatName(t))}${isSplitFiltered ? ' <span style="font-size:10px;opacity:.5">(÷)</span>' : ''}</td>
-        <td>${esc(t.account_name||'—')}</td>
-        <td class="text-right amount-${t.type}">${t.type==='expense'?'-':''}${fmt.currency(dispAmt)}</td>
-        <td><span class="badge badge-${t.type}">${t.type==='income'?'Entrata':t.type==='expense'?'Uscita':'Trasf.'}</span></td>
-        </tr>`;}).join('')}
+      <th>Descrizione</th><th class="text-right">N.</th>
+      <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
+      <th class="text-right">Netto</th></tr></thead><tbody>
+      ${descs.map(g=>{const net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}${esc(g.name)}</td><td class="text-right">${g.count}</td>
+        <td class="text-right amount-income">${fmt.currency(g.income)}</td>
+        <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
+        <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
+          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
-        <td colspan="5">Totale</td>
-        <td class="text-right" style="color:${net>=0?'var(--income)':'var(--expense)'}">${fmt.currency(net)}</td>
-        <td></td>
+        <td>Totale</td><td class="text-right">${txs.length}</td>
+        <td class="text-right amount-income">${fmt.currency(totI)}</td>
+        <td class="text-right amount-expense">${fmt.currency(totE)}</td>
+        <td class="text-right" style="font-weight:700;color:${totI-totE>=0?'var(--income)':'var(--expense)'}">
+          ${fmt.currency(totI-totE)}</td>
       </tr></tbody></table>`;
+    if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
+      labels:descs.map(g=>g.name),
+      datasets:[
+        {label:'Entrate',data:descs.map(g=>g.income),backgroundColor:'rgba(63,185,80,.6)',borderColor:'#3fb950',borderWidth:2,borderRadius:4},
+        {label:'Uscite', data:descs.map(g=>g.expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,borderRadius:4},
+      ]};
+
+  } else {
+    tableHtml = listTable();
   }
+
+  // Vista "solo movimenti": il raggruppamento resta per il grafico, la tabella è la lista estesa.
+  if (view === 'list' && groupby !== 'none') tableHtml = listTable();
 
   // ─── Gran totale del resoconto ──────────────────────────────────────────
   // Riepilogo complessivo (entrate/uscite/netto) mostrato sempre nell'header,
@@ -3504,6 +3613,16 @@ function renderReportResults(txs, groupby, chartType, catMap) {
       }
     });
   }
+}
+
+// Apre o chiude i movimenti di un gruppo del resoconto (riga cliccata in renderReportResults).
+function _reportToggleGroup(i) {
+  const rows = document.querySelectorAll(`#rResults tr.r-detail[data-g="${i}"]`);
+  if (!rows.length) return;
+  const show = rows[0].style.display === 'none';
+  rows.forEach(r => { r.style.display = show ? '' : 'none'; });
+  const caret = document.querySelector(`#rResults tr.r-group[data-g="${i}"] .r-caret`);
+  if (caret) caret.textContent = show ? '▾' : '▸';
 }
 
 // Formatta "YYYY-MM" in etichetta mese leggibile (es. "mag 2026").

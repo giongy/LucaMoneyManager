@@ -1041,6 +1041,38 @@ riferimento disponibile. Le due schede si somigliano ma questo pezzo non va unif
 
 ---
 
+## Chiave `#` nella descrizione: lega movimenti diversi
+
+Un anticipo e i suoi rientri hanno descrizioni diverse («salami 2026», «salami Francesco»),
+e nessuna regola sulle parole sa dire a quale anticipo appartiene un rientro: due anticipi
+simili («salami 2026» e «salami 2027») si confondono. Il legame lo scrive l'utente, come
+**chiave** dentro la descrizione: `#salami26 salami Francesco`. Il resoconto la raggruppa con
+**«Per chiave #»** (un gruppo per chiave, «(senza chiave)» in fondo), e il modale transazione
+suggerisce sotto la descrizione le chiavi usate di recente. Il clic mette la chiave **in testa**
+al testo, al posto di quella che c'era.
+
+⚠️ **La regola che riconosce la chiave sta in un posto solo: `descKey` / `DESC_KEY_RE` in
+[utils.js](src/main/resources/web/js/utils.js)**. `Database.getKeyedDescriptions` filtra solo
+sul carattere `#` e restituisce le descrizioni intere: se anche il Java estraesse la chiave,
+resoconto e suggerimenti potrebbero riconoscere cose diverse.
+
+- `#` seguito da lettere, cifre, `_` o `-`; non vale se attaccato a una lettera o cifra
+  (`n#12`); maiuscole indifferenti.
+- **Conta solo la prima chiave**: un movimento sta in un gruppo solo, con due verrebbe sommato
+  due volte.
+- I suggerimenti **non filtrano per categoria**, di proposito: la chiave nasce sull'anticipo e
+  serve al rientro, che sta in un'altra categoria. Sono ordinati per **ultimo uso**, così le
+  faccende aperte stanno davanti.
+
+Ha preso il posto di due cose: i suggerimenti di descrizione (`getTopDescriptions`) e la
+modalità «rientri con il loro anticipo» del raggruppamento per descrizione, con le correzioni a
+mano 🔗 salvate nel resoconto (`desc_joins`). Correzioni per descrizione, nel JSON di **un**
+resoconto: non distinguevano due movimenti con lo stesso testo e diventavano invisibili appena
+uscivano dal periodo. Un `desc_joins` rimasto in un resoconto salvato non lo legge più nessuno
+e sparisce al primo salvataggio dal modale; `desc_match: 'loans'` vale come `'contains'`.
+
+---
+
 ## Convenzioni
 
 - **Lingua:** tutto in italiano (commenti, stringhe UI, messaggi errore)

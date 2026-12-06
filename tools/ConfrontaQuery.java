@@ -157,8 +157,6 @@ public class ConfrontaQuery {
         for (int k : ids.categorie()) c.add(Map.entry("getCategoryUsage(" + k + ")", () -> d.getCategoryUsage(k)));
         c.add(Map.entry("getExpenseNatureReport({})", () -> d.getExpenseNatureReport(json("{}"))));
         c.add(Map.entry("getExpenseNatureReport(anno)", () -> d.getExpenseNatureReport(json("{\"date_from\":\"" + inizioAnno + "\",\"date_to\":\"" + t + "\"}"))));
-        c.add(Map.entry("getTopDescriptions({})", () -> d.getTopDescriptions(json("{}"))));
-        c.add(Map.entry("getTopDescriptions(query=a)", () -> d.getTopDescriptions(json("{\"query\":\"a\"}"))));
 
         // ── Transazioni (con i filtri della pagina)
         c.add(Map.entry("getTransactions(tutte)", () -> d.getTransactions(json("{" + tutte + "}"))));

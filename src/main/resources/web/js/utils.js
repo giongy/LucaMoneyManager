@@ -216,6 +216,21 @@ function toast(msg, type='success') {
   setTimeout(() => t.remove(), 3500);
 }
 
+// ── Chiave di una descrizione ───────────────────────────────────────────────
+// «#» seguito da lettere, cifre, «_» o «-», scritto nella descrizione: «#salami27 Francesco».
+// Lega i movimenti di una stessa faccenda — un anticipo e i suoi rientri — ed è ciò su cui
+// raggruppa il resoconto «Per chiave #». Regola unica: la usano il resoconto e i suggerimenti
+// del modale transazione, e devono riconoscere la stessa cosa.
+// Non vale se il «#» è attaccato a una lettera o cifra («n#12»). Conta solo la prima chiave:
+// un movimento sta in un gruppo solo, con due verrebbe sommato due volte.
+const DESC_KEY_RE = /(?<![\p{L}\p{N}])#[\p{L}\p{N}_-]+/u;
+
+// La chiave di una descrizione, minuscola e col «#» («#salami27»), o null se non ne ha.
+function descKey(desc) {
+  const m = DESC_KEY_RE.exec(desc || '');
+  return m ? m[0].toLowerCase() : null;
+}
+
 // ── Salute Finanziaria — calcolo score 0-100 ────────────────────────────────
 // Single source of truth della tab "Salute Finanziaria" di Analytics.
 // Input: balRows = [{ym, income, expense}, ...] (N mesi), accounts = lista conti.

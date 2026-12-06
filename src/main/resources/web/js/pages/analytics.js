@@ -18,7 +18,6 @@ let _reportGroupby    = 'none';
 let _reportChartType  = 'none';
 let _reportChart      = null;
 let _rmCats           = [];   // categorie sceglibili nel modale aperto (per i chip di rmAddCategory)
-let _rdGruppi         = [];   // gruppi dell'ultimo resoconto per descrizione (per _reportJoinModal)
 
 // Stato Previsione Saldo (era in transactions.js con FIXME)
 // histFromYm   = primo mese dello storico (incluso) → fino al mese precedente al corrente
@@ -2737,13 +2736,11 @@ async function _updateReportHeader(r) {
       year:'Per anno', quarter:'Per trimestre', month:'Per mese', weekday:'Per giorno settimana',
       category:'Per categoria', category_parent:'Per categoria padre',
       account:'Per conto', tag:'Per tag', type:'Per tipo', amount_bucket:'Per fascia importo',
-      description:'Per descrizione'
+      description:'Per descrizione', key:'Per chiave #'
     };
     const viewL = { nested:' · movimenti aperti', list:' · solo la lista' };
-    const nJoins = Object.keys(f.desc_joins || {}).length;
-    const descL = groupby !== 'description' ? ''
-      : ({ contains: ` (anche se una contiene l'altra)`, loans: ' (rientri con il loro anticipo)' }[_reportDescMatch(f)] || '')
-        + (nJoins ? ` · ${nJoins} ${nJoins === 1 ? 'correzione' : 'correzioni'} a mano` : '');
+    const descL = groupby === 'description' && _reportDescMatch(f) === 'contains'
+      ? ` (anche se una contiene l'altra)` : '';
     chips.push(chip(`⊞ ${groupL[groupby] || groupby}${descL}${viewL[f.view] || ''}`));
   }
 
@@ -2827,7 +2824,7 @@ async function runReport() {
     });
   }
 
-  renderReportResults(txs, groupby, chartType, catMap, f.view || 'groups', _reportDescMatch(f), f.desc_joins || {});
+  renderReportResults(txs, groupby, chartType, catMap, f.view || 'groups', _reportDescMatch(f));
 }
 
 // Modale crea/modifica resoconto: nome, filtri (periodo, conto, categoria, tag, ricerca),
@@ -2953,6 +2950,7 @@ async function showReportModal(reportId = null) {
             <option value="type"${sel(initGroupby,'type')}>Tipo</option>
             <option value="amount_bucket"${sel(initGroupby,'amount_bucket')}>Fascia importo</option>
             <option value="description"${sel(initGroupby,'description')}>Descrizione</option>
+            <option value="key"${sel(initGroupby,'key')}>Chiave # nella descrizione</option>
           </optgroup>
         </select>
       </div>
@@ -2978,10 +2976,9 @@ async function showReportModal(reportId = null) {
       <div class="form-group" id="rmDescGroup" style="${initGroupby === 'description' ? '' : 'display:none'}">
         <label class="form-label">Descrizioni da unire</label>
         <select class="form-control" id="rmDescMode"
-                title="Anche se una contiene l'altra: «regalo laura» unisce «rimborso regalo laura», non «regalo lucia». Rientri con il loro anticipo: in più ogni entrata va con l'uscita con cui ha più parole in comune («oktoberfest bonafini» con «oktoberfest hotel»). In entrambi i casi 🔗 sulla riga di un gruppo corregge a mano.">
+                title="Anche se una contiene l'altra: «regalo laura» unisce «rimborso regalo laura», non «regalo lucia». Per legare movimenti dalle descrizioni diverse (un anticipo e i suoi rientri) c'è il raggruppamento per chiave #.">
           <option value="same">Identiche</option>
           <option value="contains"${sel(initDescMatch,'contains')}>Anche se una contiene l'altra</option>
-          <option value="loans"${sel(initDescMatch,'loans')}>Rientri con il loro anticipo</option>
         </select>
       </div>
     </div>
@@ -3037,9 +3034,6 @@ async function showReportModal(reportId = null) {
       if (groupby !== 'none' && view !== 'groups') filters.view = view;
       // Come la vista: si salva solo se non è quella di default ("identiche").
       if (groupby === 'description' && descMatch !== 'same') filters.desc_match = descMatch;
-      // Gli abbinamenti a mano non hanno un campo nel modale (si fanno da 🔗 sulle righe): si
-      // portano dietro così come sono, finché il raggruppamento resta per descrizione.
-      if (groupby === 'description' && f.desc_joins && Object.keys(f.desc_joins).length) filters.desc_joins = f.desc_joins;
 
       _reportGroupby   = groupby;
       _reportChartType = chartType;
@@ -3093,13 +3087,14 @@ function _reportCatIds(f) {
   return f?.category_id ? [Number(f.category_id)] : [];
 }
 
-// Come si uniscono le descrizioni nel raggruppamento per descrizione: 'same' (identiche),
-// 'contains' (anche se una contiene l'altra) o 'loans' (in più, ogni rientro va col suo
-// anticipo; vedi _descGruppi). `desc_words` è la forma della prima versione, con le parole
-// scelte a mano: chi l'aveva salvata voleva unire, e passa a 'contains'.
+// Come si uniscono le descrizioni nel raggruppamento per descrizione: 'same' (identiche) o
+// 'contains' (anche se una contiene l'altra). Le forme vecchie passano a 'contains', perché chi
+// le aveva salvate voleva unire: `desc_words` (le parole scelte a mano della prima versione) e
+// 'loans' (i rientri agganciati all'anticipo, tolto quando è arrivata la chiave #). Gli
+// abbinamenti a mano di allora (`desc_joins`) restano nel JSON finché il resoconto non si
+// risalva dal modale, e nessuno li legge più.
 function _reportDescMatch(f) {
-  if (f?.desc_match === 'loans') return 'loans';
-  return (f?.desc_match === 'contains' || f?.desc_words?.length) ? 'contains' : 'same';
+  return (f?.desc_match === 'contains' || f?.desc_match === 'loans' || f?.desc_words?.length) ? 'contains' : 'same';
 }
 
 // Chiave di una descrizione per la regola "una contiene l'altra": le sue parole, minuscole,
@@ -3145,35 +3140,12 @@ function _descRadici(chiavi) {
   return radice;
 }
 
-// Parole che non bastano ad abbinare un rientro a un anticipo: preposizioni e articoli, le parole
-// di una o due lettere e i numeri puri ("da", "per", "2026") direbbero parentela dove non c'è.
-const _PAROLE_VUOTE = new Set(['per','con','del','dal','dai','dei','delle','della','dello','degli',
-  'dalla','dalle','alla','allo','alle','agli','nel','nella','nei','sul','sulla','tra','fra',
-  'una','uno','gli','che','non','piu']);
-const _paroleUtili = k => (k || '').split(' ')
-  .filter(w => w.length >= 3 && !/^\d+$/.test(w) && !_PAROLE_VUOTE.has(w));
-
-// Gruppi del raggruppamento per descrizione, in tre passi.
-//  1. Famiglie: le descrizioni identiche (mode 'same'), o anche quelle che ne contengono un'altra
-//     ('contains', 'loans'; regola in _descRadici).
-//  2. Solo 'loans', i rientri sull'anticipo: una famiglia di sole entrate (un rientro) va con la
-//     famiglia di un'uscita (un anticipo) con cui ha più parole utili in comune. A parità vince
-//     l'anticipo con l'uscita più recente fra quelle che precedono il rientro; se nessuna lo
-//     precede, quello con la prima che lo segue: chi restituisce lo fa dopo aver ricevuto.
-//     Le uscite fra loro non si abbinano mai, quindi «regalo laura» e «regalo lucia» restano
-//     due gruppi e «rimborso regalo laura» va con laura. Serve questo passo perché la parentela
-//     fra parole non basta: «oktoberfest hotel» e «oktoberfest bonafini» hanno la stessa forma di
-//     «regalo laura» e «regalo lucia», e solo il verso del movimento le distingue.
-//  3. Gli abbinamenti fatti a mano ("Unisci a…") prevalgono sulla regola. joins: descrizione →
-//     descrizione del gruppo di destinazione, o '' = in un gruppo a sé anche se la regola
-//     l'abbinerebbe. Le descrizioni sono in minuscolo (vedi `dk`): se una non c'è più nel
-//     resoconto, il suo abbinamento si ignora senza perderlo. Un abbinamento che farebbe un giro
-//     (A con B e B con A) si ignora.
-// Restituisce i gruppi: { dk, name, txs, descs, famiglie: [{dk, name, come}] }, dove `come` è
-// 'base' (la famiglia che dà il nome al gruppo, sempre la prima), 'regola' o 'mano'.
-function _descGruppi(txs, mode, joins = {}) {
+// Gruppi del raggruppamento per descrizione: le descrizioni identiche (mode 'same'), o anche
+// quelle che ne contengono un'altra ('contains', regola in _descRadici). Senza badare a
+// maiuscole e spazi. Il nome del gruppo è quello della descrizione radice, contenuta in tutte
+// le altre. Restituisce i gruppi: { name, txs, descs }, con i movimenti nell'ordine di `txs`.
+function _descGruppi(txs, mode) {
   const label = t => (t.description || '').trim().replace(/\s+/g, ' ');
-  const pos = new Map(txs.map((t, i) => [t, i]));
   const parole = new Map();                    // dk (descrizione in minuscolo) → chiave di _descParole
   txs.forEach(t => { const l = label(t), dk = l.toLowerCase(); if (!parole.has(dk)) parole.set(dk, _descParole(l)); });
   let famDi = dk => dk;
@@ -3181,70 +3153,30 @@ function _descGruppi(txs, mode, joins = {}) {
     const radici = _descRadici([...parole.values()]);
     famDi = dk => radici.get(parole.get(dk)) || dk;   // senza parole ("", "???"): solo le identiche
   }
-
-  // 1. Famiglie. Il nome è quello della descrizione radice, contenuta in tutte le altre.
-  const fam = new Map();
+  const gruppi = new Map();
   txs.forEach(t => {
     const l = label(t), dk = l.toLowerCase(), fk = famDi(dk);
-    let f = fam.get(fk);
-    if (!f) fam.set(fk, f = { fk, dk, name: l, txs: [], uscite: [], entrata: null, attacco: null, come: null, radice: false });
-    if (!f.radice && (fk === dk || parole.get(dk) === fk)) { f.dk = dk; f.name = l; f.radice = true; }
-    f.txs.push(t);
-    if (t.type === 'expense') f.uscite.push({ date: t.date, w: _paroleUtili(parole.get(dk)) });
-    if (t.type === 'income' && (!f.entrata || t.date < f.entrata)) f.entrata = t.date;
+    let g = gruppi.get(fk);
+    if (!g) gruppi.set(fk, g = { name: l, txs: [], descs: new Set(), radice: false });
+    if (!g.radice && (fk === dk || parole.get(dk) === fk)) { g.name = l; g.radice = true; }
+    g.txs.push(t);
+    g.descs.add(dk);
   });
+  return [...gruppi.values()].map(g => ({ name: g.name || '(senza descrizione)', txs: g.txs, descs: g.descs }));
+}
 
-  // 2. Rientri sull'anticipo.
-  if (mode === 'loans') {
-    const anticipi = [...fam.values()].filter(f => f.uscite.length);
-    const prima = (a, d) => a.uscite.reduce((m, u) => u.date <= d && u.date > m ? u.date : m, '');
-    const dopo  = (a, d) => a.uscite.reduce((m, u) => u.date > d && (!m || u.date < m) ? u.date : m, '');
-    const meglio = (a, b, d) => {
-      const pa = prima(a, d), pb = prima(b, d);
-      return (pa || pb) ? pa > pb : dopo(a, d) < dopo(b, d);
-    };
-    for (const f of fam.values()) {
-      if (f.uscite.length || !f.entrata) continue;
-      const mie = new Set(_paroleUtili(parole.get(f.dk)));
-      if (!mie.size) continue;
-      let scelto = null, punti = 0;
-      for (const a of anticipi) {
-        const p = Math.max(...a.uscite.map(u => u.w.filter(w => mie.has(w)).length));
-        if (p > punti || (p === punti && p > 0 && meglio(a, scelto, f.entrata))) { scelto = a; punti = p; }
-      }
-      if (scelto) { f.attacco = scelto.fk; f.come = 'regola'; }
-    }
-  }
-
-  // 3. Abbinamenti a mano.
-  const daDk = dk => parole.has(dk) ? fam.get(famDi(dk)) : null;
-  for (const [src, tgt] of Object.entries(joins || {})) {
-    const fs = daDk(src);
-    if (!fs) continue;
-    if (tgt === '') { fs.attacco = null; fs.come = 'solo'; continue; }
-    const ft = daDk(tgt);
-    if (!ft || ft === fs) continue;
-    let c = ft, giro = false;
-    for (let n = 0; c && n <= fam.size; n++) {
-      if (c === fs) { giro = true; break; }
-      c = c.attacco ? fam.get(c.attacco) : null;
-    }
-    if (!giro) { fs.attacco = ft.fk; fs.come = 'mano'; }
-  }
-
-  const radiceDi = f => { for (let n = 0; f.attacco && n <= fam.size; n++) f = fam.get(f.attacco); return f; };
+// Gruppi del raggruppamento per chiave: un gruppo per chiave #… (descKey, in utils.js), più
+// «(senza chiave)» per i movimenti che non ne hanno, segnato con `senza` perché vada in fondo.
+// Stessa forma di _descGruppi, così la tabella è una sola.
+function _chiaveGruppi(txs) {
   const gruppi = new Map();
-  for (const f of fam.values()) {
-    const r = radiceDi(f);
-    let g = gruppi.get(r.fk);
-    if (!g) gruppi.set(r.fk, g = { dk: r.dk, name: r.name || '(senza descrizione)', txs: [], descs: new Set(), famiglie: [] });
-    g.famiglie.push({ dk: f.dk, name: f.name || '(senza descrizione)', come: f === r ? 'base' : (f.come === 'mano' ? 'mano' : 'regola') });
-    f.txs.forEach(t => { g.txs.push(t); g.descs.add(label(t).toLowerCase()); });
-  }
-  for (const g of gruppi.values()) {
-    g.txs.sort((a, b) => pos.get(a) - pos.get(b));
-    g.famiglie.sort((a, b) => (b.come === 'base') - (a.come === 'base'));
-  }
+  txs.forEach(t => {
+    const k = descKey(t.description) || '';
+    let g = gruppi.get(k);
+    if (!g) gruppi.set(k, g = { name: k || '(senza chiave)', txs: [], descs: new Set(), senza: !k });
+    g.txs.push(t);
+    g.descs.add((t.description || '').trim().toLowerCase());
+  });
   return [...gruppi.values()];
 }
 
@@ -3299,9 +3231,9 @@ const _WEEKDAY_NAMES = ['Domenica','Lunedì','Martedì','Mercoledì','Giovedì',
 // view (solo con un raggruppamento): 'groups' = righe dei gruppi, chiuse; 'nested' = righe dei
 // gruppi con i loro movimenti sotto; 'list' = i soli movimenti, col grafico del raggruppamento.
 // In 'groups' e 'nested' un clic sulla riga di un gruppo apre o chiude i suoi movimenti.
-// descMatch e descJoins (solo per groupby 'description'): come si uniscono le descrizioni
-// ('same' | 'contains' | 'loans') e gli abbinamenti fatti a mano. Vedi _descGruppi.
-function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', descMatch = 'same', descJoins = {}) {
+// descMatch (solo per groupby 'description'): come si uniscono le descrizioni, 'same' o
+// 'contains'. Vedi _descGruppi.
+function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', descMatch = 'same') {
   if (_reportChart) { _reportChart.destroy(); _reportChart = null; }
   const el = document.getElementById('rResults');
   if (!el) return;
@@ -3700,37 +3632,39 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         {label:'Uscite', data:buckets.map(b=>b.expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,borderRadius:4},
       ]};
 
-  } else if (groupby === 'description') {
-    // Stessa descrizione = stesso gruppo, senza badare a maiuscole e spazi: l'anticipo e il suo
-    // rientro ("regalo emanuele monopattino") finiscono sulla stessa riga, col netto accanto.
-    // In cima i gruppi col netto più grande in valore: per un prestito, quelli non ancora pareggiati.
-    // Con descMatch 'contains' si uniscono anche le descrizioni che ne contengono un'altra, con
-    // 'loans' in più ogni rientro va col suo anticipo; gli abbinamenti fatti a mano (🔗 sulla
-    // riga del gruppo) prevalgono su entrambe. Regole in _descGruppi.
-    const descs = _descGruppi(txs, descMatch, descJoins).map(g => {
+  } else if (groupby === 'description' || groupby === 'key') {
+    // Per descrizione: stessa descrizione = stesso gruppo, senza badare a maiuscole e spazi
+    // (con descMatch 'contains' anche quelle che ne contengono un'altra, vedi _descGruppi).
+    // Per chiave: un gruppo per chiave #… scritta nella descrizione — è così che un anticipo e i
+    // suoi rientri, dalle descrizioni diverse, finiscono sulla stessa riga col netto accanto.
+    // In cima i gruppi col netto più grande in valore: per un prestito, quelli non ancora
+    // pareggiati. «(senza chiave)» sta sempre in fondo: non è una faccenda, è ciò che manca.
+    const perChiave = groupby === 'key';
+    const descs = (perChiave ? _chiaveGruppi(txs) : _descGruppi(txs, descMatch)).map(g => {
       let income = 0, expense = 0;
       g.txs.forEach(t => {
         if (t.type==='income')  income  += effectiveAmt(t);
         if (t.type==='expense') expense += effectiveAmt(t);
       });
       return { ...g, income, expense, count: g.txs.length };
-    }).sort((a,b) =>
+    }).sort((a,b) => (!!a.senza - !!b.senza) ||
       Math.abs(b.income-b.expense) - Math.abs(a.income-a.expense) || (b.income+b.expense) - (a.income+a.expense));
-    _rdGruppi = descs;
     const totI = descs.reduce((s,g)=>s+g.income,0);
     const totE = descs.reduce((s,g)=>s+g.expense,0);
+    // Nei movimenti sotto il gruppo la descrizione si ripete solo se dice qualcosa in più del
+    // nome: per chiave sempre (il nome è la sola chiave), per descrizione solo nei gruppi che
+    // uniscono descrizioni diverse.
     tableHtml = `<table><thead><tr>
-      <th>Descrizione</th><th class="text-right">N.</th>
+      <th>${perChiave ? 'Chiave' : 'Descrizione'}</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
-      ${descs.map((g,gi)=>{const net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}${esc(g.name)}${g.descs.size > 1
-          ? `<span class="r-det-meta" title="Il gruppo unisce ${g.descs.size} descrizioni diverse: aprilo per vederle">+${g.descs.size - 1} ${g.descs.size === 2 ? 'descrizione' : 'descrizioni'}</span>` : ''}<button
-          class="r-join" onclick="event.stopPropagation(); _reportJoinModal(${gi})" title="Unisci a un altro gruppo, o separa">🔗</button></td><td class="text-right">${g.count}</td>
+      ${descs.map(g=>{const net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
+        <td>${G.caret}${esc(g.name)}${!perChiave && g.descs.size > 1
+          ? `<span class="r-det-meta" title="Il gruppo unisce ${g.descs.size} descrizioni diverse: aprilo per vederle">+${g.descs.size - 1} ${g.descs.size === 2 ? 'descrizione' : 'descrizioni'}</span>` : ''}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN',g.descs.size <= 1)}`;}).join('')}
+          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN',!perChiave && g.descs.size <= 1)}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
         <td>Totale</td><td class="text-right">${txs.length}</td>
         <td class="text-right amount-income">${fmt.currency(totI)}</td>
@@ -3813,73 +3747,6 @@ function _reportToggleGroup(i) {
   rows.forEach(r => { r.style.display = show ? '' : 'none'; });
   const caret = document.querySelector(`#rResults tr.r-group[data-g="${i}"] .r-caret`);
   if (caret) caret.textContent = show ? '▾' : '▸';
-}
-
-// "Unisci a…" (🔗 sulla riga di un gruppo per descrizione): per ogni descrizione del gruppo si
-// sceglie dove va — come dice la regola, in un gruppo a sé, o con un altro gruppo. Spostare la
-// descrizione che dà il nome al gruppo porta con sé tutto il gruppo. Le scelte stanno nei filtri
-// del resoconto (desc_joins, vedi _descGruppi): su un resoconto salvato si salvano subito.
-function _reportJoinModal(gi) {
-  const g = _rdGruppi[gi];
-  if (!g) return;
-  const joins = { ...(_reportFilters?.desc_joins || {}) };
-  const COME = { base: 'dà il nome al gruppo', regola: 'abbinata dalla regola', mano: 'abbinata a mano' };
-  // Il gruppo che contiene una descrizione: è lì che punta un abbinamento a mano, anche quando
-  // la descrizione di destinazione non è più quella che dà il nome al gruppo.
-  const gruppoDi = dk => _rdGruppi.find(x => x.famiglie.some(ff => ff.dk === dk));
-  const righe = g.famiglie.map(f => {
-    const opz = [['regola', 'Come dice la regola'], ['solo', 'In un gruppo a sé']];
-    let scelta = 'regola';
-    if (f.dk in joins) {
-      const dest = joins[f.dk] === '' ? null : gruppoDi(joins[f.dk]);
-      if (joins[f.dk] === '') scelta = 'solo';
-      else if (dest) scelta = 'g:' + dest.dk;
-      else {
-        // La destinazione non è fra i movimenti di questo resoconto (altro periodo, altri filtri):
-        // l'abbinamento resta in serbo, e Applica non deve cancellarlo.
-        opz.push(['tieni', `Con «${joins[f.dk]}» (non in questo periodo)`]);
-        scelta = 'tieni';
-      }
-    }
-    // Il gruppo "(senza descrizione)" non è una destinazione: la sua chiave vuota vuol dire "a sé".
-    opz.push(..._rdGruppi.filter(x => x.dk !== '' && (x !== g || f.come !== 'base'))
-      .map(x => ['g:' + x.dk, x === g ? `Con «${x.name}» (qui, fissata)` : `Con «${x.name}»`]));
-    return `<div class="r-join-row">
-      <div><div>${esc(f.name)}</div><div class="r-det-meta" style="margin-left:0">${COME[f.come] || ''}</div></div>
-      <select class="form-control" data-dk="${esc(f.dk)}">
-        ${opz.map(([v, t]) => `<option value="${esc(v)}"${v === scelta ? ' selected' : ''}>${esc(t)}</option>`).join('')}
-      </select></div>`;
-  }).join('');
-  openModal(`🔗 Gruppo «${g.name}»`, `
-    <p style="margin:0 0 10px;color:var(--txt2);font-size:12px">
-      Per ogni descrizione del gruppo, scegli dove va. Spostando la prima si sposta tutto il gruppo.
-      Il resoconto si ricorda le scelte.</p>
-    <div id="rjBody">${righe}</div>`,
-    async () => {
-      document.querySelectorAll('#rjBody select[data-dk]').forEach(s => {
-        const dk = s.dataset.dk, v = s.value;
-        if (v === 'regola') delete joins[dk];
-        else if (v === 'solo') joins[dk] = '';
-        else if (v.startsWith('g:') && v.slice(2) !== dk) joins[dk] = v.slice(2);
-      });
-      _reportFilters = { ...(_reportFilters || {}) };
-      if (Object.keys(joins).length) _reportFilters.desc_joins = joins;
-      else delete _reportFilters.desc_joins;
-      let r = null;
-      if (_currentReportId) {
-        r = (await api.getReports()).find(x => x.id === _currentReportId) || null;
-        if (r) {
-          try {
-            r = await api.saveReport({ id: r.id, name: r.name, groupby: r.groupby, chart_type: r.chart_type,
-                                       filters_json: JSON.stringify(_reportFilters) });
-          } catch (e) { toast(e.message, 'error'); return false; }
-        }
-      }
-      closeModal();
-      _updateReportHeader(r);
-      runReport();
-    },
-    'Applica', 'btn-primary', 'modal-wide');
 }
 
 // Formatta "YYYY-MM" in etichetta mese leggibile (es. "mag 2026").

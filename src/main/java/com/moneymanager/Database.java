@@ -2233,55 +2233,22 @@ public class Database {
     }
 
     /**
-     * Le 10 descrizioni più usate (non vuote), per riuso rapido nel modale di inserimento,
-     * ordinate per frequenza decrescente. I filtri opzionali si combinano:
-     * <ul>
-     *   <li>{@code category_id}: solo descrizioni di transazioni con quella categoria;</li>
-     *   <li>{@code query}: solo descrizioni che contengono il testo (case-insensitive).</li>
-     * </ul>
-     * Senza alcun filtro restringe agli ultimi 6 mesi; con un filtro attivo cerca su tutto
-     * lo storico, così da trovare anche voci ricorrenti più vecchie.
+     * Le descrizioni che contengono «#», cioè una chiave, con la data dell'ultimo uso e quante
+     * volte compaiono: il modale transazione ne ricava le chiavi da suggerire, le più recenti
+     * per prime. Qui si filtra solo sul carattere: riconoscere la chiave è compito di
+     * {@code descKey} in utils.js, così la regola sta in un posto solo e il resoconto
+     * «Per chiave #» e i suggerimenti non possono divergere.
+     * Esclude le transazioni-somma della manutenzione ("[RAGGRUPPATE …", vedi groupTransactions).
      */
-    public List<Map<String, Object>> getTopDescriptions(JsonObject p) throws SQLException {
-        String  query      = p != null ? str(p, "query") : null;
-        Integer categoryId = p != null ? intVal(p, "category_id") : null;
-        boolean hasQuery    = query != null && !query.trim().isEmpty();
-        boolean hasCategory = categoryId != null;
-
-        StringBuilder where = new StringBuilder(
-            // Esclude sempre le transazioni-somma generate dal raggruppamento di manutenzione,
-            // la cui descrizione inizia con "[RAGGRUPPATE …" (vedi groupTransactions).
-            "description IS NOT NULL AND TRIM(description) <> ''"
-            + "\n  AND TRIM(description) NOT LIKE '[RAGGRUPPATE %'");
-        List<Object> params = new ArrayList<>();
-        if (hasCategory) {
-            where.append("\n  AND category_id = ?");
-            params.add(categoryId);
-        }
-        if (hasQuery) {
-            // Filtro per sottostringa: '%' + testo + '%'. Le wildcard nel testo vengono
-            // neutralizzate via ESCAPE per non far matchare di più del previsto.
-            String like = "%" + query.trim().replace("\\", "\\\\")
-                                       .replace("%", "\\%")
-                                       .replace("_", "\\_") + "%";
-            where.append("\n  AND TRIM(description) LIKE ? ESCAPE '\\'");
-            params.add(like);
-        }
-        // Senza filtri: limita agli ultimi 6 mesi (le più recenti e rilevanti).
-        // 'localtime' come ovunque: senza, fra mezzanotte e le 2 il taglio cadrebbe un giorno
-        // indietro rispetto alla data che l'utente vede sulle transazioni.
-        if (!hasQuery && !hasCategory)
-            where.append("\n  AND date >= date('now', 'localtime', '-6 months')");
-
-        String sql = """
-            SELECT TRIM(description) AS description, COUNT(*) AS usage_count
+    public List<Map<String, Object>> getKeyedDescriptions() throws SQLException {
+        return queryList("""
+            SELECT TRIM(description) AS description, MAX(date) AS last_date, COUNT(*) AS usage_count
             FROM transactions
-            WHERE %s
+            WHERE description LIKE '%#%'
+              AND TRIM(description) NOT LIKE '[RAGGRUPPATE %'
             GROUP BY TRIM(description)
-            ORDER BY usage_count DESC, description ASC
-            LIMIT 10
-        """.formatted(where);
-        return queryList(sql, params.toArray());
+            ORDER BY last_date DESC
+            """);
     }
 
     /** Crea una categoria; le sottocategorie ereditano il tipo dal parent. */

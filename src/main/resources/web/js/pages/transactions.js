@@ -1168,63 +1168,64 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
   updateCatSelect(tx?.category_id);
   window.toggleCats(); // aggiorna stato bottone Suddividi in base al tipo iniziale
 
-  // ── Suggerimenti descrizione: chip cliccabili. Senza categoria né testo → le 10 più
-  //    usate (ultimi 6 mesi); con categoria scelta → le 10 di quella categoria; mentre
-  //    digiti → filtra per sottostringa (combinato con la categoria, se presente). ──
-  (() => {
+  // ── Suggerimenti di chiave (#qualcosa, vedi descKey in utils.js): chip cliccabili con le
+  //    chiavi già usate, la più recente per prima — le faccende aperte stanno davanti, quelle
+  //    chiuse scivolano via da sole. Niente filtro per categoria: la chiave nasce sull'anticipo
+  //    e serve al rientro, che sta in un'altra categoria. Mentre scrivi «#sal» le chip si
+  //    restringono alle chiavi che iniziano così. Il clic mette la chiave all'inizio del testo,
+  //    al posto di quella che c'era. ──
+  (async () => {
     const wrap = document.getElementById('descSuggestions');
     const desc = document.getElementById('f_desc');
     if (!wrap || !desc) return;
 
-    // Disegna le chip da una lista di righe {description, usage_count}.
-    const render = rows => {
+    // Chiavi distinte in ordine di ultimo uso. Le righe arrivano già dalla più recente, quindi
+    // la prima volta che una chiave compare è il suo ultimo uso; le altre si sommano al conteggio.
+    let rows;
+    try { rows = await api.getKeyedDescriptions(); }
+    catch { return; }
+    const chiavi = new Map();
+    for (const r of rows) {
+      const k = descKey(r.description);
+      if (!k) continue;
+      const c = chiavi.get(k);
+      if (c) c.usage_count += r.usage_count;
+      else chiavi.set(k, { key: k, last_date: r.last_date, usage_count: r.usage_count });
+    }
+    const tutte = [...chiavi.values()];
+
+    // Toglie la prima chiave dal testo e mette `k` in testa. Se il testo era la sola chiave
+    // (o la sua parte scritta a metà), resta uno spazio dopo, pronto per continuare a scrivere.
+    const metti = k => {
+      const resto = desc.value.replace(DESC_KEY_RE, '').replace(/\s+/g, ' ').trim();
+      desc.value = `${k} ${resto}`;
+      desc.focus();
+      desc.setSelectionRange(desc.value.length, desc.value.length);
+      render();
+    };
+
+    // La chiave nel testo filtra le chip finché non è una di quelle già usate: scritta a metà
+    // («#sal») restringe la scelta, completa le mostra tutte, per poterla cambiare con un clic.
+    const render = () => {
+      const scritta = descKey(desc.value);
+      const lista = (scritta && !chiavi.has(scritta)
+        ? tutte.filter(c => c.key.startsWith(scritta)) : tutte).slice(0, 10);
       wrap.replaceChildren();
-      if (!rows || !rows.length) { wrap.style.display = 'none'; return; }
-      // Costruisce le chip via DOM (textContent) per non interpretare HTML nelle descrizioni
-      rows.forEach(r => {
+      if (!lista.length) { wrap.style.display = 'none'; return; }
+      // Chip via DOM (textContent): la chiave viene da una descrizione scritta dall'utente.
+      lista.forEach(c => {
         const chip = document.createElement('span');
         chip.className = 'desc-chip';
-        chip.title = `Usata ${r.usage_count} volte`;
-        chip.textContent = r.description;
-        chip.onclick = () => { desc.value = r.description; desc.focus(); refresh(); };
+        chip.title = `Usata ${c.usage_count} ${c.usage_count === 1 ? 'volta' : 'volte'} · ultima il ${fmt.date(c.last_date)}`;
+        chip.textContent = c.key;
+        chip.onclick = () => metti(c.key);
         wrap.appendChild(chip);
       });
       wrap.style.display = 'flex';
     };
 
-    // Carica i suggerimenti filtrati per testo digitato e categoria selezionata.
-    // _reqId evita che una risposta lenta sovrascriva una richiesta più recente.
-    let _reqId = 0;
-    const load = async () => {
-      const id = ++_reqId;
-      const opts = {};
-      const q = desc.value.trim();
-      if (q) opts.query = q;
-      const catId = parseInt(document.getElementById('f_cat')?.value);
-      if (catId) opts.category_id = catId;
-      let rows;
-      try { rows = await api.getTopDescriptions(opts); }
-      catch { return; }
-      if (id === _reqId) render(rows);
-    };
-
-    let _timer;
-    const refresh = () => {
-      clearTimeout(_timer);
-      _timer = setTimeout(load, 200);
-    };
-
-    desc.addEventListener('input', refresh);
-    // Il cat-picker scrive su #f_cat senza emettere eventi: rileggiamo la categoria
-    // quando l'input categoria cambia o perde il focus (es. dopo una selezione).
-    const catInput = document.getElementById('f_cat_input');
-    if (catInput) {
-      catInput.addEventListener('blur', refresh);
-      catInput.addEventListener('input', refresh);
-    }
-    // Cambio tipo (uscita/entrata/trasferimento) azzera la categoria: aggiorna le chip.
-    document.getElementById('f_type')?.addEventListener('change', refresh);
-    load();  // stato iniziale
+    desc.addEventListener('input', render);
+    render();
   })();
 
   // ── Split transaction logic ──────────────────────────────────────────────

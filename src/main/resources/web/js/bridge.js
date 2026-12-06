@@ -158,7 +158,7 @@ const api = {
   // Transazioni
   getTransactions:             f    => callJava('getTransactions',             f || {}),
   getTransactionSplits:        id   => callJava('getTransactionSplits',        {id}),
-  getTopDescriptions:          opts => callJava('getTopDescriptions', opts || {}),
+  getKeyedDescriptions:        ()   => callJava('getKeyedDescriptions'),
   addTransaction:              async data  => { api._invalidateAccounts(); return callJava('addTransaction',    data); },
   // Inserisce la transazione E avanza la pianificata in un'unica transazione SQL lato Java:
   // o valgono entrambe o nessuna (niente doppia registrazione se la seconda parte fallisce).

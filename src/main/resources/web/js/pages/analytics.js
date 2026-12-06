@@ -2750,10 +2750,12 @@ async function _updateReportHeader(r) {
   // Resoconto salvato → nome + Modifica. Filtro temporaneo (non salvato) → etichetta + Modifica:
   // riapre la modale precompilata coi filtri correnti, così puoi modificarlo senza salvarlo
   // (lascia il nome vuoto) oppure salvarlo dandogli un nome.
+  // ↻ rifà la pagina da capo: rilegge il resoconto dal DB e riesegue la query.
+  const refreshBtn = `<button class="btn btn-ghost btn-icon" onclick="renderReports()" title="Aggiorna">↻</button>`;
   const nameHtml = r
-    ? `<span class="r-report-name">📋 ${esc(r.name)}</span> <button class="btn btn-ghost btn-icon" onclick="showReportModal(${r.id})" title="Modifica">✏️</button>`
+    ? `<span class="r-report-name">📋 ${esc(r.name)}</span> <button class="btn btn-ghost btn-icon" onclick="showReportModal(${r.id})" title="Modifica">✏️</button> ${refreshBtn}`
     : (chips.length
-        ? `<span class="r-report-name" style="color:var(--txt3)">📋 Filtro temporaneo <span style="font-size:11px;font-weight:400">(non salvato)</span></span> <button class="btn btn-ghost btn-icon" onclick="showReportModal()" title="Modifica / salva con nome">✏️</button>`
+        ? `<span class="r-report-name" style="color:var(--txt3)">📋 Filtro temporaneo <span style="font-size:11px;font-weight:400">(non salvato)</span></span> <button class="btn btn-ghost btn-icon" onclick="showReportModal()" title="Modifica / salva con nome">✏️</button> ${refreshBtn}`
         : '');
   const chipsHtml = chips.length ? `<div class="r-chips">${chips.join('')}</div>` : '';
   headerEl.innerHTML = `${nameHtml}${chipsHtml}`;

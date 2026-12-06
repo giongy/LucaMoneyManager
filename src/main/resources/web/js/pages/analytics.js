@@ -2739,7 +2739,8 @@ async function _updateReportHeader(r) {
       description:'Per descrizione'
     };
     const viewL = { nested:' · movimenti aperti', list:' · solo la lista' };
-    chips.push(chip(`⊞ ${groupL[groupby] || groupby}${viewL[f.view] || ''}`));
+    const words = groupby === 'description' && f.desc_words?.length ? ` (contiene: ${f.desc_words.join(', ')})` : '';
+    chips.push(chip(`⊞ ${groupL[groupby] || groupby}${words}${viewL[f.view] || ''}`));
   }
 
   // Resoconto salvato → nome + Modifica. Filtro temporaneo (non salvato) → etichetta + Modifica:
@@ -2820,7 +2821,7 @@ async function runReport() {
     });
   }
 
-  renderReportResults(txs, groupby, chartType, catMap, f.view || 'groups');
+  renderReportResults(txs, groupby, chartType, catMap, f.view || 'groups', f.desc_words || []);
 }
 
 // Modale crea/modifica resoconto: nome, filtri (periodo, conto, categoria, tag, ricerca),
@@ -2845,6 +2846,7 @@ async function showReportModal(reportId = null) {
   const sel = (val, opt) => val == opt ? ' selected' : '';
   _rmCats = categories.filter(c => c.type !== 'transfer');
   const initCats = _reportCatIds(f).map(id => _rmCats.find(c => c.id === id)).filter(Boolean);
+  const initDescWords = Array.isArray(f.desc_words) ? f.desc_words : [];
   // Se è salvato un range dinamico usalo; se ci sono date statiche = custom; altrimenti vuoto
   const initRange = f.range || (f.date_from || f.date_to ? 'custom' : '');
   const bodyHtml = `
@@ -2929,7 +2931,7 @@ async function showReportModal(reportId = null) {
       </div>
       <div class="form-group">
         <label class="form-label">Raggruppa per</label>
-        <select class="form-control" id="rmGroupby" onchange="document.getElementById('rmViewGroup').style.display = this.value === 'none' ? 'none' : ''">
+        <select class="form-control" id="rmGroupby" onchange="rmOnGroupbyChange(this.value)">
           <option value="none">Nessuno (lista)</option>
           <optgroup label="Tempo">
             <option value="year"${sel(initGroupby,'year')}>Anno</option>
@@ -2967,6 +2969,17 @@ async function showReportModal(reportId = null) {
           <option value="list"${sel(f.view,'list')}>Solo la lista, senza gruppi</option>
         </select>
       </div>
+      <div class="form-group" id="rmDescGroup" style="${initGroupby === 'description' ? '' : 'display:none'}">
+        <label class="form-label">Descrizioni da unire</label>
+        <select class="form-control" id="rmDescMode"
+                onchange="document.getElementById('rmDescWords').style.display = this.value === 'contains' ? '' : 'none'">
+          <option value="same">Identiche</option>
+          <option value="contains"${initDescWords.length ? ' selected' : ''}>Che contengono una di queste parole</option>
+        </select>
+        <input type="text" class="form-control" id="rmDescWords" style="margin-top:5px${initDescWords.length ? '' : ';display:none'}"
+               value="${esc(initDescWords.join(', '))}" placeholder="es. oktoberfest, monopattino" autocomplete="off"
+               title="Separate da virgola. Chi contiene una di queste parole va nel suo gruppo; il resto si unisce solo se identico.">
+      </div>
     </div>
     ${tags.length ? `
     <div class="form-group" style="margin-top:6px">
@@ -2995,6 +3008,9 @@ async function showReportModal(reportId = null) {
       const groupby   = document.getElementById('rmGroupby')?.value   || 'none';
       const chartType = document.getElementById('rmChartType')?.value || 'none';
       const view      = document.getElementById('rmView')?.value      || 'groups';
+      const descWords = document.getElementById('rmDescMode')?.value === 'contains'
+        ? (document.getElementById('rmDescWords')?.value || '').split(',').map(w => w.trim()).filter(Boolean)
+        : [];
       const tagIds        = [...document.querySelectorAll('#rmTagsSelector .tag-chip.selected')]
                               .map(el => parseInt(el.dataset.tagId));
       const hasAttachment = document.getElementById('rmHasAttachment')?.value || '';
@@ -3017,6 +3033,8 @@ async function showReportModal(reportId = null) {
       // Non è un filtro, ma il resoconto non ha una colonna sua per la vista e filters_json è il
       // posto dove sta già tutto il resto. Si salva solo quando cambia qualcosa rispetto a prima.
       if (groupby !== 'none' && view !== 'groups') filters.view = view;
+      // Senza parole "contiene" equivale a "identiche": non si salva niente.
+      if (groupby === 'description' && descWords.length) filters.desc_words = descWords;
 
       _reportGroupby   = groupby;
       _reportChartType = chartType;
@@ -3089,6 +3107,13 @@ function rmAddCategory(selEl) {
   if (c) box.insertAdjacentHTML('beforeend', _rmCatChipHtml(c));
 }
 
+// Campi del modale resoconto che valgono solo per certi raggruppamenti: "Movimenti" per
+// qualunque raggruppamento, "Descrizioni da unire" per quello per descrizione.
+function rmOnGroupbyChange(groupby) {
+  document.getElementById('rmViewGroup').style.display = groupby === 'none' ? 'none' : '';
+  document.getElementById('rmDescGroup').style.display = groupby === 'description' ? '' : 'none';
+}
+
 // Mostra/nasconde i campi data personalizzati nel modale resoconto quando il range è "custom".
 function rmOnRangeChange(range) {
   const show = range === 'custom';
@@ -3114,7 +3139,8 @@ const _WEEKDAY_NAMES = ['Domenica','Lunedì','Martedì','Mercoledì','Giovedì',
 // view (solo con un raggruppamento): 'groups' = righe dei gruppi, chiuse; 'nested' = righe dei
 // gruppi con i loro movimenti sotto; 'list' = i soli movimenti, col grafico del raggruppamento.
 // In 'groups' e 'nested' un clic sulla riga di un gruppo apre o chiude i suoi movimenti.
-function renderReportResults(txs, groupby, chartType, catMap, view = 'groups') {
+// descWords (solo per groupby 'description'): parole che uniscono descrizioni diverse.
+function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', descWords = []) {
   if (_reportChart) { _reportChart.destroy(); _reportChart = null; }
   const el = document.getElementById('rResults');
   if (!el) return;
@@ -3150,8 +3176,9 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups') {
   };
   // Righe dei movimenti sotto un gruppo. Gli importi cadono nelle colonne del gruppo:
   // 'ieN' = Entrate/Uscite/Netto, 'ie' = Entrate/Uscite, 'tot' = una colonna Totale.
-  // Nel raggruppamento per descrizione la descrizione è già il nome del gruppo, e non si ripete.
-  const det = (list, i, layout) => list.map(t => {
+  // hideDesc: la descrizione è già il nome del gruppo (raggruppamento per descrizione identica)
+  // e non si ripete. Nei gruppi uniti da una parola le descrizioni sono diverse, e si mostrano.
+  const det = (list, i, layout, hideDesc = false) => list.map(t => {
     const a = effectiveAmt(t);
     let cells;
     if (layout === 'tot') {
@@ -3161,7 +3188,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups') {
         <td class="text-right amount-expense">${t.type==='expense' ? fmt.currency(a) : ''}</td>`;
       if (layout === 'ieN') cells += `<td class="text-right r-det-meta">${t.type==='transfer' ? '⇄ ' + fmt.currency(a) : ''}</td>`;
     }
-    const desc = groupby === 'description' ? '' : ` ${esc(t.description||'—')}`;
+    const desc = hideDesc ? '' : ` ${esc(t.description||'—')}`;
     return `<tr class="r-detail" data-g="${i}"${open ? '' : ' style="display:none"'} onclick="editTx(${t.id})" title="Apri la transazione">
       <td><span class="r-det-date">${fmt.date(t.date)}</span>${desc}
         <span class="r-det-meta">${esc(effectiveCatIcon(t))} ${esc(effectiveCatName(t))} · ${esc(t.account_name||'—')}</span></td>
@@ -3516,12 +3543,22 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups') {
     // Stessa descrizione = stesso gruppo, senza badare a maiuscole e spazi: l'anticipo e il suo
     // rientro ("regalo emanuele monopattino") finiscono sulla stessa riga, col netto accanto.
     // In cima i gruppi col netto più grande in valore: per un prestito, quelli non ancora pareggiati.
+    // Con descWords ("contiene"): chi contiene una di quelle parole va nel gruppo della parola,
+    // anche se il resto della descrizione è diverso ("hotel oktoberfest" e "rimborso oktoberfest
+    // marco"); vince la prima parola dell'elenco. Le parole le sceglie l'utente perché unire da
+    // soli chi ha una parola in comune sbaglia: "pizza agbd" e "pizza u13" sono due cene diverse.
+    const words = descWords.map(w => w.trim()).filter(Boolean).map(w => ({ show: w, low: w.toLowerCase() }));
     const byD = {};
     txs.forEach(t => {
       const label = (t.description || '').trim().replace(/\s+/g, ' ');
-      const k = label.toLowerCase();
+      const low = label.toLowerCase();
+      const word = words.find(w => low.includes(w.low));
+      // Le chiavi delle parole hanno un prefisso: una descrizione identica alla parola non ci si mescola.
+      const k = word ? '\u0001' + word.low : low;
       const a = effectiveAmt(t);
-      if (!byD[k]) byD[k] = {name: label || '(senza descrizione)', income:0, expense:0, count:0, txs:[]};
+      if (!byD[k]) byD[k] = word
+        ? {name: `… ${word.show} …`, byWord: true, income:0, expense:0, count:0, txs:[]}
+        : {name: label || '(senza descrizione)', income:0, expense:0, count:0, txs:[]};
       byD[k].count++;
       byD[k].txs.push(t);
       if (t.type==='income')  byD[k].income  += a;
@@ -3536,11 +3573,11 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups') {
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
       ${descs.map(g=>{const net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}${esc(g.name)}</td><td class="text-right">${g.count}</td>
+        <td${g.byWord ? ' title="Descrizioni che contengono questa parola"' : ''}>${G.caret}${esc(g.name)}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
-          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
+          ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN',!g.byWord)}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
         <td>Totale</td><td class="text-right">${txs.length}</td>
         <td class="text-right amount-income">${fmt.currency(totI)}</td>

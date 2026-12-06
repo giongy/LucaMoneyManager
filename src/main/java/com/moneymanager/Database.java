@@ -6625,8 +6625,9 @@ public class Database {
      * <p>
      * ⚠️ La stessa regola resta scritta a mano, in un'altra forma, dove la categoria è già in JOIN:
      * `COALESCE(c.excluded_from_budget,0)=0` in getExpenseNatureReport e forecastOneoffCandidates,
-     * e nell'elenco categorie di getBudgetYear, che la applica anche al parent. Cambiando la
-     * regola vanno riviste anche quelle.
+     * e nell'elenco categorie di getBudgetYear, che la applica anche al parent. E in
+     * getCategoryMonthTable, che non filtra ma la restituisce come colonna `excluded`.
+     * Cambiando la regola vanno riviste anche quelle.
      */
     private static String countsInBudget(String categoryCol) {
         return " COALESCE((SELECT excluded_from_budget FROM categories WHERE id=" + categoryCol + "),0)=0 ";
@@ -7167,7 +7168,13 @@ public class Database {
         return Map.of("portfolio_today", Math.round(portfolioToday * 100.0) / 100.0, "events", events);
     }
 
-    /** Totale per categoria e per mese negli ultimi N mesi (tabella pivot di Analytics, split inclusi). */
+    /**
+     * Totale per categoria e per mese negli ultimi N mesi (tabella pivot di Analytics, split inclusi).
+     * Comprende anche le categorie escluse da budget e report, marcate dalla colonna `excluded`:
+     * qui non si somma fra categorie, quindi non c'è un totale da proteggere. Categorie / Mese le
+     * mette in blocchi propri, fuori dai totali di Uscite ed Entrate; Andamento Categoria ne
+     * mostra una alla volta. È lì che si segue nel tempo un movimento escluso, come i prestiti.
+     */
     public List<Map<String, Object>> getCategoryMonthTable(int months) throws SQLException {
         Connection c = beginQuery();  // guardia: l'auto-release non chiude finché non facciamo endQuery()
         try {
@@ -7178,16 +7185,15 @@ public class Database {
                 SELECT t.category_id, t.date, t.amount FROM transactions t
                 WHERE t.category_id IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM transaction_splits ts WHERE ts.transaction_id = t.id)
-                  AND """ + countsInBudget("t.category_id") + """
                   AND t.date >= ? AND t.type IN ('expense','income')
                 UNION ALL
                 SELECT ts.category_id, t.date, ts.amount FROM transactions t
                 JOIN transaction_splits ts ON ts.transaction_id = t.id
-                WHERE """ + countsInBudget("ts.category_id") + """
-                  AND t.date >= ? AND t.type IN ('expense','income')
+                WHERE t.date >= ? AND t.type IN ('expense','income')
             )
             SELECT c.id, c.name, c.type, c.color, c.icon,
                    c.parent_id, p.name AS parent_name,
+                   COALESCE(c.excluded_from_budget,0) AS excluded,
                    strftime('%Y-%m', ca.date) AS ym,
                    SUM(ABS(ca.amount)) AS total
             FROM cat_amounts ca

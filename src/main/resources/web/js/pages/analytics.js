@@ -441,12 +441,26 @@ async function renderAnalyticsCatMonth(token) {
 
   const catMap = {};
   for (const r of rows) {
-    if (!catMap[r.id]) catMap[r.id] = { id: r.id, name: r.name, type: r.type, color: r.color, icon: r.icon, parent_name: r.parent_name || null, m: {} };
+    if (!catMap[r.id]) catMap[r.id] = { id: r.id, name: r.name, type: r.type, color: r.color, icon: r.icon, parent_name: r.parent_name || null, excluded: !!r.excluded, m: {} };
     catMap[r.id].m[r.ym] = r.total;
   }
 
   _analyticsCatCache = { monthCols, catMap };
   _renderAnalyticsCatTable();
+}
+
+// Blocchi della tabella Categorie / Mese, nell'ordine in cui compaiono. Le categorie escluse da
+// budget e report hanno blocchi propri: dentro Uscite ed Entrate ne sposterebbero i totali, che
+// sono quelli da confrontare col budget. Usata anche dall'export, che deve restare identico.
+function _catMonthGroups(catMap) {
+  const all = Object.values(catMap);
+  const of = (type, excl) => all.filter(c => c.type === type && c.excluded === excl);
+  return [
+    [of('expense', false), 'Uscite'],
+    [of('income',  false), 'Entrate'],
+    [of('expense', true),  'Uscite escluse dal budget'],
+    [of('income',  true),  'Entrate escluse dal budget'],
+  ];
 }
 
 // Ordina la tabella Categorie/Mese per la colonna scelta e ridisegna.
@@ -489,9 +503,6 @@ function _renderAnalyticsCatTable() {
 
   const thStyle = 'cursor:pointer;user-select:none';
 
-  const expenses = sortCats(Object.values(catMap).filter(c => c.type === 'expense'));
-  const incomes  = sortCats(Object.values(catMap).filter(c => c.type === 'income'));
-
   const renderSection = (cats, label) => {
     if (!cats.length) return '';
     let html = `<tr class="analytics-section-header"><td colspan="${monthCols.length + 3}">${label}</td></tr>`;
@@ -532,8 +543,7 @@ function _renderAnalyticsCatTable() {
         <th class="text-right analytics-avg" style="${thStyle};color:var(--accent)" onclick="_sortAnalyticsCat('avg')">Media/mese${arrow('avg')}</th>
       </tr></thead>
       <tbody>
-        ${renderSection(expenses, 'Uscite')}
-        ${renderSection(incomes,  'Entrate')}
+        ${_catMonthGroups(catMap).map(([cats, label]) => renderSection(sortCats(cats), label)).join('')}
       </tbody>
     </table>`;
 }
@@ -567,8 +577,6 @@ window._exportCatMonthPdf = () => {
       return dir * ((a.m[ym] || 0) - (b.m[ym] || 0));
     });
   };
-  const expenses = sortCats(Object.values(catMap).filter(c => c.type === 'expense'));
-  const incomes  = sortCats(Object.values(catMap).filter(c => c.type === 'income'));
 
   const money = v => fmt.currency(v);
   const section = (cats, label) => {
@@ -645,7 +653,7 @@ window._exportCatMonthPdf = () => {
         ${monthCols.map(m => `<th>${esc(m.label)}</th>`).join('')}
         <th>Totale</th><th>Media/mese</th>
       </tr></thead>
-      <tbody>${section(expenses,'Uscite')}${section(incomes,'Entrate')}</tbody>
+      <tbody>${_catMonthGroups(catMap).map(([cats, label]) => section(sortCats(cats), label)).join('')}</tbody>
     </table>
   </body></html>`;
 

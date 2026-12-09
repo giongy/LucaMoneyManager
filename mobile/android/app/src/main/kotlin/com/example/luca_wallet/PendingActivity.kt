@@ -71,6 +71,7 @@ class PendingActivity : AppCompatActivity() {
     private fun load() {
         lifecycleScope.launch {
             val rows = withContext(Dispatchers.IO) {
+                DbHelper.apriSeServe(this@PendingActivity)
                 val pending = PendingQueue.readPending(this@PendingActivity)
                 // Risolvi i nomi di conti e categorie (in coda ci sono solo gli ID).
                 val accountNames = DbHelper.getAllAccounts().associate { it.id to it.name }

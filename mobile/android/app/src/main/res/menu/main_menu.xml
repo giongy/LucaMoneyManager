@@ -3,12 +3,6 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
-        android:id="@+id/menu_open"
-        android:title="Scegli DB"
-        android:icon="@drawable/ic_folder"
-        app:showAsAction="never"/>
-
-    <item
         android:id="@+id/menu_refresh"
         android:title="Aggiorna"
         android:icon="@drawable/ic_refresh"

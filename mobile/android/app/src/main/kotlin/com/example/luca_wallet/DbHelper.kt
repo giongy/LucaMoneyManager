@@ -1,12 +1,8 @@
 package com.example.luca_wallet
 
 import android.content.Context
-import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
-import android.net.Uri
-import android.provider.OpenableColumns
 import java.io.File
-import java.io.FileOutputStream
 
 object DbHelper {
 
@@ -26,30 +22,43 @@ object DbHelper {
     )
 
     private var db: SQLiteDatabase? = null
-    private var localPath: String? = null
-    private var openedAt: String? = null
+    @Volatile private var localPath: String? = null
+
+    /**
+     * La copia locale è stata sostituita (DbOneDrive): la connessione aperta legge ancora la
+     * vecchia, e si riapre alla prossima query invece che subito, per non chiuderla sotto i
+     * piedi di una lettura in corso su un altro thread.
+     */
+    @Volatile private var daRiaprire = false
 
     /** True se il DB è stato configurato (path noto), indipendentemente dalla connessione aperta. */
     val isConfigured: Boolean get() = localPath != null
 
     val currentFilename: String? get() = localPath?.substringAfterLast('/')
 
-    /** Valore last_modified del DB attualmente aperto (null se non ancora aperto). */
-    val lastModified: String? get() = openedAt
+    /**
+     * Apre la copia locale salvata se in questo processo non è ancora aperta. Serve a chi può
+     * partire per primo in un processo nuovo: il widget, o l'inserimento aperto dal widget.
+     */
+    fun apriSeServe(context: Context) {
+        if (isConfigured) return
+        val path = getSavedPath(context) ?: return
+        if (File(path).exists()) openDb(path)
+    }
 
-    /** Legge last_modified da un file SQLite arbitrario senza toccare la connessione principale. */
-    fun readLastModifiedFromPath(path: String): String? = try {
-        SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY).use { tmp ->
-            tmp.rawQuery("SELECT value FROM sync_meta WHERE key='last_modified' LIMIT 1", null)
-                .use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        }
-    } catch (_: Exception) { null }
+    /** La copia locale è stata (ri)scaricata in [path]: la si usa da ora, riaprendo la connessione. */
+    @Synchronized
+    fun usaFile(context: Context, path: String) {
+        savePath(context, path)
+        localPath = path
+        daRiaprire = true
+    }
 
     /**
      * Gli id delle righe di coda che la copia del DB sul telefono ha già importato (tabella
      * `imported_pending`, scritta dal desktop). È il criterio con cui PendingQueue decide cosa
-     * contare nel saldo. Connessione propria in sola lettura, come [readLastModifiedFromPath]:
-     * la chiama anche il worker, quando la connessione principale non è aperta.
+     * contare nel saldo. Connessione propria in sola lettura: la chiama anche il worker, quando
+     * la connessione principale non è aperta.
      *
      * @return null se non si può dire (DB non scelto, tabella assente, file in riscrittura):
      *         il chiamante ricade sul flag `applied` della coda.
@@ -67,72 +76,26 @@ object DbHelper {
 
     // ── Preferences ───────────────────────────────────────────────────────────
 
-    fun savePrefs(context: Context, path: String?, uri: String?) {
-        context.getSharedPreferences("luca_wallet", Context.MODE_PRIVATE).edit().apply {
-            if (path != null) putString("db_path", path) else remove("db_path")
-            if (uri != null) putString("db_content_uri", uri) else remove("db_content_uri")
-            apply()
-        }
+    /** Dove sta la copia locale del DB (in `filesDir`, col nome del file su OneDrive). */
+    private fun savePath(context: Context, path: String) {
+        context.getSharedPreferences("luca_wallet", Context.MODE_PRIVATE).edit()
+            .putString("db_path", path)
+            .remove("db_content_uri")   // il vecchio indirizzo SAF del DB: non si usa più
+            .apply()
     }
 
     fun getSavedPath(context: Context): String? =
         context.getSharedPreferences("luca_wallet", Context.MODE_PRIVATE)
             .getString("db_path", null)
 
-    fun getSavedContentUri(context: Context): String? =
-        context.getSharedPreferences("luca_wallet", Context.MODE_PRIVATE)
-            .getString("db_content_uri", null)
-
-    // ── File I/O ─────────────────────────────────────────────────────────────
-
-    /** Cancella il file locale e tutti i file SQLite associati (-wal, -shm, -journal). */
-    fun clearLocalCache(context: Context) {
-        val path = localPath ?: getSavedPath(context) ?: return
-        val base = File(path)
-        for (suffix in listOf("", "-wal", "-shm", "-journal")) {
-            File(base.absolutePath + suffix).delete()
-        }
-    }
-
-    fun copyUriToLocal(context: Context, uri: Uri): String {
-        try {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            context.contentResolver.takePersistableUriPermission(uri, flags)
-        } catch (_: Exception) {}
-
-        val displayName = resolveDisplayName(context, uri) ?: "database.db"
-        val localFile = File(context.filesDir, displayName)
-
-        // Rimuovi file residui SQLite prima di sovrascrivere
-        for (suffix in listOf("", "-wal", "-shm", "-journal")) {
-            File(localFile.absolutePath + suffix).delete()
-        }
-
-        context.contentResolver.openInputStream(uri)!!.use { input ->
-            FileOutputStream(localFile).use { output -> input.copyTo(output) }
-        }
-        return localFile.absolutePath
-    }
-
-    private fun resolveDisplayName(context: Context, uri: Uri): String? = try {
-        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val col = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (col >= 0 && c.moveToFirst()) c.getString(col) else null
-        }
-    } catch (_: Exception) { null }
-
     // ── Connessione ───────────────────────────────────────────────────────────
 
-    // Il parametro uri non è più memorizzato (Android è read-only: non riscrive più il DB
-    // sull'URI OneDrive). Firma mantenuta per non toccare i chiamanti (MainActivity, widget).
-    @Suppress("UNUSED_PARAMETER")
-    fun openDb(path: String, uri: Uri?): String? {
+    /** Apre la copia locale in [path]. Null se riuscito, altrimenti il messaggio d'errore. */
+    fun openDb(path: String): String? {
         return try {
             closeDb()
             localPath = path
             ensureOpen()
-            openedAt = readLastModified()
             null
         } catch (e: Exception) {
             localPath = null
@@ -142,13 +105,18 @@ object DbHelper {
     }
 
     /**
-     * Apre la connessione se chiusa, senza ri-scaricare da OneDrive.
-     * READ-ONLY: Android non scrive più il DB condiviso (le transazioni vanno sulla coda
-     * pending.jsonl, vedi PendingQueue). Aprire read-only elimina ogni lock di scrittura →
-     * OneDrive è sempre libero di sincronizzare e non c'è rischio di corruzione.
+     * Apre la connessione se chiusa (o se la copia locale è stata sostituita), senza andare in
+     * rete: la copia la scarica [DbOneDrive].
+     * READ-ONLY: Android non scrive mai il DB (i movimenti vanno nella coda pending.jsonl, vedi
+     * PendingQueue), e su una copia privata non c'è niente da proteggere.
      */
     @Synchronized
     fun ensureOpen() {
+        if (daRiaprire) {
+            db?.close()
+            db = null
+            daRiaprire = false
+        }
         if (db?.isOpen == true) return
         val path = localPath ?: throw Exception("Database non configurato")
         db = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
@@ -165,16 +133,6 @@ object DbHelper {
             }
         }
     }
-
-    // ── sync_meta (sola lettura) ────────────────────────────────────────────────
-    // Android è read-only: legge last_modified solo per capire se OneDrive ha portato una
-    // versione più recente del DB (notifica "DB aggiornato"). Non scrive più sync_meta.
-
-    private fun readLastModified(): String? = try {
-        db!!.rawQuery(
-            "SELECT value FROM sync_meta WHERE key='last_modified' LIMIT 1", null
-        ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
-    } catch (_: Exception) { null }
 
     // ── Queries ───────────────────────────────────────────────────────────────
 

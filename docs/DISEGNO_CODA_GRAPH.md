@@ -31,7 +31,8 @@ background senza uno swipe nell'app OneDrive.
 - **Il desktop, per niente.** Legge `pending.jsonl` dalla cartella OneDrive accanto al DB,
   importa, marca `applied`, pota a 30 giorni. Il file lo porta giù il client OneDrive del PC,
   come oggi. Il formato delle righe resta identico.
-- **La lettura del DB sul telefono** resta via SAF: funziona, e non è il problema.
+- ~~La lettura del DB sul telefono resta via SAF~~ — **cambiato** dopo le prime prove: anche il
+  DB si scarica via Graph, vedi «Un posto solo» qui sotto.
 - **Le regole della coda**: `id` UUID come chiave d'idempotenza, annullamento come marcatura
   `applied:true` + `cancelled:true` (il desktop la capisce già), mai cancellare una riga dal
   telefono.
@@ -82,7 +83,8 @@ prevedere uno per uno.
 ## Il saldo sul telefono: delta per id, non per `applied`
 
 Oggi il delta somma le righe `applied:false` della coda. Con Graph la coda è **più fresca** della
-copia del DB (che arriva via SAF, quando arriva): una riga può risultare già `applied` mentre
+copia del DB (che si riscarica solo all'avvio, allo swipe o dal worker periodico): una riga può
+risultare già `applied` mentre
 la copia del DB non ha ancora la transazione, e il saldo la perderebbe per un po'.
 
 **La regola nuova:** il delta somma le righe note al telefono (coda in cache + outbox), non
@@ -96,19 +98,57 @@ ricade sul flag `applied`, e le righe di `inviate.jsonl` **non** si contano, e l
 **non** gira: senza il DB non si distingue una riga persa da una potata dopo l'import, e un
 insieme vuoto le conterebbe tutte.
 
-## Dove sta il file su OneDrive
+## Un posto solo: la cartella si sceglie a mano, e il DB arriva via Graph
 
-La coda deve stare **accanto al DB**: è lì che il desktop la cerca (`pendingQueuePath`).
+La coda deve stare **accanto al DB**: è lì che il desktop la cerca (`pendingQueuePath`). La prima
+versione sceglieva il DB col selettore di file di Android (SAF) e poi **cercava** la cartella su
+OneDrive per nome, con un secondo pulsante in Impostazioni. Provata da zero dopo aver cancellato
+i dati dell'app, era due passaggi per una scelta sola — il DB l'avevi già trovato — e la ricerca
+per nome poteva confondere due DB omonimi. Ora:
 
-- Dopo il login: ricerca Graph del **nome del DB** (`DbHelper.currentFilename`, es. `luca.db`).
-  Un risultato → quella cartella; più d'uno → si sceglie dall'elenco dei percorsi.
-- Si salvano `driveId` + **id della cartella**, e il file si indirizza come
-  `/drives/{driveId}/items/{cartella}:/pending.jsonl:`. Per cartella e non per id del file:
-  se il file viene cancellato e ricreato (è successo oggi), l'indirizzo resta valido.
-- Il telefono può **creare** il file se manca (PUT con `If-None-Match: *`): sparisce il passaggio
-  «seleziona pending.jsonl», e il desktop non è più l'unico a poterlo far nascere.
-- **Scegliendo un altro DB la cartella si dimentica**, e si ritrova da Impostazioni: la coda deve
-  seguire il DB, o i movimenti finirebbero nella coda del DB di prima.
+- **Impostazioni → OneDrive è l'unico posto.** «Collega OneDrive», poi «Scegli il DB»: un
+  navigatore delle cartelle di OneDrive dentro l'app (il selettore di Android non le mostra) che
+  elenca solo cartelle e file `.db`. Si tocca il file del DB: quella cartella è la cartella del
+  DB **e** della coda. Appena collegati il navigatore si apre da sé.
+- Si salvano `driveId` + **id della cartella** + nome del DB, e i file si indirizzano come
+  `/drives/{driveId}/items/{cartella}:/{nome}:`. Per cartella e non per id del file: se il file
+  viene cancellato e ricreato (è successo il 2026-12-09), l'indirizzo resta valido.
+- **Il DB si scarica via Graph** (`DbOneDrive`), e solo se è cambiato: si confronta il `cTag`,
+  che cambia col contenuto. Il file nuovo si scarica a parte, si controlla (dimensione attesa, si
+  apre come SQLite) e solo allora prende il posto della copia vecchia con un rename: un download a
+  metà non lascia il telefono senza DB. Sparisce la lettura via SAF, e con lei il selettore di
+  file, il `ContentObserver` e «Scegli DB» dal menu.
+- Il telefono può **creare** `pending.jsonl` se manca (PUT con `If-None-Match: *`): il desktop
+  non è più l'unico a poterlo far nascere.
+- ⚠️ **Cambiando cartella, ciò che il telefono sapeva della coda di prima si dimentica**
+  (`coda-cache.jsonl`, `inviate.jsonl`), e così scollegando l'account. Non è pulizia: la
+  riconciliazione rimanderebbe nella cartella nuova le righe inviate a quella vecchia che il DB
+  nuovo non ha importato — cioè tutte, e il desktop dell'altro DB le importerebbe. L'outbox invece
+  resta: sono movimenti mai partiti, e partono verso la cartella scelta.
+
+## Il controllo a ogni avvio
+
+A ogni avvio, a ogni swipe e al ritorno da Impostazioni la schermata principale controlla, in
+quest'ordine: rete (senza aspettare un timeout), token silenzioso, DB ancora nella cartella
+(scaricandolo se è cambiato); poi allinea la coda. «Avvio» comprende anche l'app rimasta in
+memoria e riportata in primo piano dopo almeno due minuti: per chi la usa è un avvio come un altro.
+
+L'esito sta **sempre** nel sottotitolo, sotto il nome del DB:
+
+| esito | sottotitolo | cosa propone |
+|---|---|---|
+| tutto a posto | `luca.db · OneDrive ✓` | niente |
+| niente rete, o Graph che non risponde | `luca.db · offline · dati del 09/12 08:15` | niente: si continua a inserire, partirà dopo |
+| login scaduto | `luca.db · ⚠ accesso a OneDrive scaduto` | dialog **Ricollega**, che rifà l'accesso da lì |
+| DB sparito dalla cartella | `luca.db · ⚠ DB non trovato su OneDrive` | dialog con il rimando a Impostazioni |
+| altro errore | `luca.db · ⚠ errore OneDrive` | il messaggio |
+
+⚠️ **«Ricollega» non è un nuovo login.** In modalità account singolo MSAL rifiuta `signIn` se
+c'è già un account: per un token scaduto si chiede un token **interattivo per quell'account**
+(`OneDriveAuth.accedi`), e solo senza account si fa un login vero.
+
+Senza niente da mostrare (primo avvio, DB mai scaricato) al centro c'è un pannello con cosa manca
+e il pulsante per rimediare: «Apri Impostazioni», «Riprova», «Ricollega».
 
 ## Login
 
@@ -119,7 +159,8 @@ La coda deve stare **accanto al DB**: è lì che il desktop la cerca (`pendingQu
 - Menu/Impostazioni: «Collega OneDrive» → login nel browser una volta, poi mostra account e
   cartella, con «Scollega».
 - Il worker chiede il token **in silenzio**. Se serve rifare il login (password cambiata, mesi
-  senza usare l'app), notifica «Ricollega OneDrive» e l'outbox **resta com'è**: non si perde niente.
+  senza usare l'app), notifica di aprire l'app e l'outbox **resta com'è**: non si perde niente.
+  Nell'app, il controllo all'avvio propone «Ricollega».
 - Il **client ID** non è un segreto (app pubblica, niente client secret): può stare nel
   repository. Il redirect è legato alla firma dell'APK.
 
@@ -152,7 +193,9 @@ ed è voluto.
 
 `queue_uri` e la selezione del file coda, `writeAll` / `kickUpload` / `forceUploadNow` con la
 diagnostica di oggi, `UploadKickWorker`, il pulsante «Forza upload» (diventa «Invia ora», che
-lancia subito il worker).
+lancia subito il worker). Con «Un posto solo»: il selettore SAF del DB (`db_content_uri`,
+`copyUriToLocal`), il `ContentObserver`, «Scegli DB» dal menu, la ricerca della cartella per nome
+(«Trova cartella») e il pulsante di prova della fase 1.
 
 **Migrazione, una volta sola:** le righe della vecchia coda leggibili via SAF ma **assenti** dal
 file su OneDrive (scritte nella cache in passato e mai caricate) passano nell'outbox. È il caso
@@ -161,7 +204,8 @@ che il «non carica mai in background» di luglio può aver lasciato indietro.
 ## Permessi Android
 
 `INTERNET`, che oggi **manca** (l'app non è mai andata in rete da sé). L'activity di redirect di
-MSAL (`BrowserTabActivity`) con lo schema `msauth`.
+MSAL (`BrowserTabActivity`) con lo schema `msauth`. `ACCESS_NETWORK_STATE`, per dire «offline»
+all'avvio senza aspettare il timeout di una richiesta.
 
 ## Rischi
 
@@ -179,7 +223,8 @@ MSAL (`BrowserTabActivity`) con lo schema `msauth`.
 |---|---|---|
 | 0 | registrazione sul portale | ✅ client ID `5827a21d-…` |
 | 1 | login, ricerca della cartella, **lettura** della coda via Graph — nessuna scrittura | ✅ `e5aee5c`, provata sul telefono: «0 righe» sul file vuoto |
-| 2+3 | outbox, worker di invio, annulla, riconciliazione, delta per id, «Da importare», via la coda SAF e migrazione | in prova |
+| 2+3 | outbox, worker di invio, annulla, riconciliazione, delta per id, «Da importare», via la coda SAF e migrazione | ✅ `a73d0a5`, inserimento provato: sul PC in 10 s, importato una volta |
+| 3b | un posto solo (cartella scelta a mano, DB via Graph), controllo a ogni avvio | in prova |
 | 4 | documentazione, questo file eliminato | `CLAUDE.md`, `ARCHITECTURE.md`, `README` |
 
 La fase 1 è stata **sola lettura** di proposito: ha provato registrazione, login e indirizzo
@@ -187,6 +232,9 @@ del file sui dati veri senza poter rovinare niente. Le fasi 2 e 3 sono andate in
 toccano le stesse funzioni di `PendingQueue`, e la coda SAF se n'è andata con loro: tenerla
 avrebbe voluto dire mantenere una scrittura che OneDrive comunque rifiuta.
 
-Prove della fase 2+3 sul telefono: inserimento online · modalità aereo, inserimento, poi rete ·
-annulla prima e dopo l'invio · import sul desktop e saldo uguale prima e dopo · desktop aperto
-mentre il telefono invia.
+Prove ancora da fare sul telefono: modalità aereo, inserimento, poi rete · annulla prima e dopo
+l'invio · import sul desktop e saldo uguale prima e dopo · desktop aperto mentre il telefono invia.
+
+Prove della 3b: dati dell'app cancellati → pannello «Apri Impostazioni» → Collega → navigatore →
+tocco su `luca.db` → indietro: DB scaricato, `OneDrive ✓` · avvio in modalità aereo: `offline ·
+dati del …` · modifica sul desktop, swipe: «DB aggiornato» · widget: pulsante di aggiornamento.

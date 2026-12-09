@@ -2,19 +2,24 @@ package com.example.luca_wallet
 
 import android.net.Uri
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Le poche chiamate a Microsoft Graph che servono alla coda: trovare la cartella del DB e
- * leggere il file. HTTP nudo (HttpURLConnection + org.json), nessuna libreria in più.
- * Tutto BLOCCANTE: da Dispatchers.IO o da un worker.
+ * Le poche chiamate a Microsoft Graph che servono al telefono: navigare le cartelle per scegliere
+ * il DB, scaricare il DB, leggere e scrivere la coda. HTTP nudo (HttpURLConnection + org.json),
+ * nessuna libreria in più. Tutto BLOCCANTE: da Dispatchers.IO o da un worker.
  */
 object Graph {
 
     private const val BASE = "https://graph.microsoft.com/v1.0"
 
-    /** Una cartella di OneDrive, indirizzata per id: resta valida anche se il file dentro rinasce. */
+    /**
+     * La cartella del DB e della coda, indirizzata per id: resta valida anche se un file dentro
+     * rinasce. [percorso] serve solo a mostrarla.
+     */
     data class Cartella(val driveId: String, val folderId: String, val percorso: String)
 
     /** Il file coda letto da OneDrive, con l'eTag che servirà a riscriverlo senza scavalcare nessuno. */
@@ -53,39 +58,79 @@ object Graph {
         JSONObject(testo).getJSONObject("error").optString("message", testo)
     } catch (_: Exception) { testo.take(200) }
 
-    /** "/drive/root:/Documents/Luca_Money_Manager" → "/Documents/Luca_Money_Manager". */
-    private fun percorsoLeggibile(path: String?): String =
-        path?.substringAfter("root:", "")?.ifEmpty { "/" } ?: "/"
+    // ── Navigare le cartelle (Impostazioni → OneDrive → Scegli il DB) ──────────────
 
-    /**
-     * Le cartelle che contengono un file con questo nome esatto (il DB): la coda va accanto al
-     * DB, perché è lì che il desktop la cerca. Più risultati → sceglie l'utente.
-     */
-    fun cartelleCon(token: String, nomeFile: String): List<Cartella> {
-        val q = Uri.encode(nomeFile.replace("'", "''"))
-        val res = getOk("$BASE/me/drive/root/search(q='$q')?select=id,name,file,parentReference", token)
-        val items = res.optJSONArray("value") ?: return emptyList()
-        val out = mutableListOf<Cartella>()
-        for (i in 0 until items.length()) {
-            val item = items.getJSONObject(i)
-            if (!item.has("file") || !item.optString("name").equals(nomeFile, ignoreCase = true)) continue
-            val parent = item.optJSONObject("parentReference") ?: continue
-            val driveId = parent.optString("driveId")
-            val folderId = parent.optString("id")
-            if (driveId.isEmpty() || folderId.isEmpty()) continue
-            // La ricerca non sempre riporta il percorso: se manca lo si chiede alla cartella.
-            val percorso = if (parent.has("path")) percorsoLeggibile(parent.optString("path"))
-                           else percorsoCartella(token, driveId, folderId)
-            out += Cartella(driveId, folderId, percorso)
-        }
-        return out.distinctBy { it.driveId to it.folderId }
+    /** Una voce di una cartella: sottocartella o file. */
+    data class Voce(val driveId: String, val id: String, val nome: String, val cartella: Boolean)
+
+    /** La radice del OneDrive dell'account collegato. */
+    fun radice(token: String): Voce {
+        val r = getOk("$BASE/me/drive/root?\$select=id,parentReference", token)
+        val driveId = r.optJSONObject("parentReference")?.optString("driveId").orEmpty()
+            .ifEmpty { getOk("$BASE/me/drive?\$select=id", token).getString("id") }
+        return Voce(driveId, r.getString("id"), "OneDrive", cartella = true)
     }
 
-    private fun percorsoCartella(token: String, driveId: String, folderId: String): String = try {
-        val f = getOk("$BASE/drives/$driveId/items/$folderId?select=name,parentReference", token)
-        val sopra = percorsoLeggibile(f.optJSONObject("parentReference")?.optString("path"))
-        (if (sopra == "/") "" else sopra) + "/" + f.optString("name")
-    } catch (_: Exception) { "(percorso non disponibile)" }
+    /**
+     * Il contenuto di una cartella: sottocartelle e file, in ordine alfabetico, tutte le pagine.
+     * Una cartella condivisa aggiunta a "I miei file" arriva come `remoteItem`: si indirizza con
+     * il drive e l'id dell'originale, perché il collegamento non ha figli suoi.
+     */
+    fun figli(token: String, cartella: Voce): List<Voce> {
+        val out = mutableListOf<Voce>()
+        var url: String? = "$BASE/drives/${cartella.driveId}/items/${cartella.id}/children" +
+            "?\$select=id,name,folder,file,remoteItem&\$top=200"
+        while (url != null) {
+            val pagina = getOk(url, token)
+            val items = pagina.optJSONArray("value")
+            if (items != null) for (i in 0 until items.length()) {
+                val item = items.getJSONObject(i)
+                val remoto = item.optJSONObject("remoteItem")
+                val base = remoto ?: item
+                val driveId = remoto?.optJSONObject("parentReference")?.optString("driveId")
+                    .orEmpty().ifEmpty { cartella.driveId }
+                val id = base.optString("id").ifEmpty { item.optString("id") }
+                out += Voce(driveId, id, item.optString("name"), cartella = base.has("folder"))
+            }
+            url = pagina.optString("@odata.nextLink").takeIf { it.isNotEmpty() }
+        }
+        return out.sortedBy { it.nome.lowercase() }
+    }
+
+    // ── Il DB ────────────────────────────────────────────────────────────────────
+
+    /**
+     * Un file su OneDrive, quanto basta per decidere se scaricarlo. [firma] è il cTag, che cambia
+     * solo col contenuto (l'eTag cambia anche per un rinomina); se manca si ripiega sull'eTag.
+     */
+    data class FileRemoto(val firma: String, val dimensione: Long, val download: String)
+
+    /** Il file `nome` nella cartella, o null se lì non c'è (404: file o cartella spariti). */
+    fun fileNellaCartella(token: String, cartella: Cartella, nome: String): FileRemoto? {
+        val r = get("$BASE/drives/${cartella.driveId}/items/${cartella.folderId}:/${Uri.encode(nome)}", token)
+        if (r.codice == 404) return null
+        if (r.codice !in 200..299) throw Errore(r.codice, "Graph ${r.codice}: ${messaggio(r.testo)}")
+        val item = JSONObject(r.testo)
+        return FileRemoto(
+            firma      = item.optString("cTag").ifEmpty { item.optString("eTag") },
+            dimensione = item.optLong("size"),
+            download   = item.optString("@microsoft.graph.downloadUrl")
+        )
+    }
+
+    /** Scarica un file su disco, a flusso: il DB pesa megabyte, non sta in una stringa. */
+    fun scarica(url: String, dest: File) {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15_000
+            c.readTimeout = 60_000
+            val codice = c.responseCode
+            if (codice !in 200..299) throw Errore(codice, "download del DB: HTTP $codice")
+            c.inputStream.use { input -> FileOutputStream(dest).use { input.copyTo(it) } }
+        } finally {
+            c.disconnect()
+        }
+    }
 
     /** Esito di una scrittura condizionata della coda. */
     sealed class Scrittura {

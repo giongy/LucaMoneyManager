@@ -7,7 +7,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
 
@@ -32,28 +31,10 @@ class AccountsWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH) {
-            Thread {
-                // Full sync like MainActivity.init()
-                val uriStr = DbHelper.getSavedContentUri(context)
-                val path   = DbHelper.getSavedPath(context)
-                if (path != null) {
-                    DbHelper.closeDb()
-                    if (uriStr != null) {
-                        try {
-                            val local = DbHelper.copyUriToLocal(context, Uri.parse(uriStr))
-                            DbHelper.openDb(local, Uri.parse(uriStr))
-                        } catch (_: Exception) {
-                            DbHelper.openDb(path, null)
-                        }
-                    } else {
-                        DbHelper.openDb(path, null)
-                    }
-                }
-                val accounts = loadAccounts(context)
-                val manager  = AppWidgetManager.getInstance(context)
-                val ids = manager.getAppWidgetIds(ComponentName(context, AccountsWidget::class.java))
-                for (id in ids) updateWidget(context, manager, id, accounts)
-            }.start()
+            // Subito i saldi della copia locale; DB e coda li riallinea il worker, che a fine
+            // giro ridisegna di nuovo il widget. Senza rete il worker aspetta che torni.
+            updateAll(context)
+            SyncWorker.oraUnaVolta(context)
         }
     }
 
@@ -69,8 +50,7 @@ class AccountsWidget : AppWidgetProvider() {
         private val BAL_IDS     = intArrayOf(R.id.widgetBalance0, R.id.widgetBalance1, R.id.widgetBalance2, R.id.widgetBalance3, R.id.widgetBalance4, R.id.widgetBalance5, R.id.widgetBalance6)
 
         private fun loadAccounts(context: Context): List<DbHelper.Account> = try {
-            val path = DbHelper.getSavedPath(context) ?: return emptyList()
-            if (!DbHelper.isConfigured) DbHelper.openDb(path, null)
+            DbHelper.apriSeServe(context)
             DbHelper.getFavoriteAccounts(context)
         } catch (_: Exception) { emptyList() }
 

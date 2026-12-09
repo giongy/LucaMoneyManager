@@ -14,8 +14,10 @@ import java.time.format.DateTimeFormatter
  * ([sincronizza]). Ciò che aspetta di partire e ciò che il telefono sa della coda sta in
  * [PendingQueue], tutto locale.
  *
- * La cartella si ricorda per id (drive + cartella), non per id del file: se il desktop ricrea
- * `pending.jsonl`, l'indirizzo resta valido.
+ * La cartella è quella del DB, scelta a mano in Impostazioni toccando il file del DB (vedi
+ * [DbOneDrive]): la coda sta accanto al DB perché è lì che il desktop la cerca. Si ricorda per id
+ * (drive + cartella), non per id del file: se il desktop ricrea `pending.jsonl`, l'indirizzo
+ * resta valido.
  */
 object CodaOneDrive {
 
@@ -26,7 +28,7 @@ object CodaOneDrive {
 
     // ── Dove sta la coda ─────────────────────────────────────────────────────────
 
-    /** Cartella OneDrive del DB (e quindi della coda), o null se non ancora trovata. */
+    /** Cartella OneDrive del DB (e quindi della coda), o null se non ancora scelta. */
     fun cartella(context: Context): Graph.Cartella? {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val drive = p.getString("od_drive_id", null) ?: return null
@@ -45,20 +47,6 @@ object CodaOneDrive {
             }
             apply()
         }
-    }
-
-    /** Nome del file DB aperto sul telefono (es. `luca.db`): è quello che si cerca su OneDrive. */
-    fun nomeDb(context: Context): String? =
-        DbHelper.currentFilename ?: DbHelper.getSavedPath(context)?.substringAfterLast('/')
-
-    /** Le cartelle di OneDrive che contengono un file con quel nome. Bloccante. */
-    fun cercaCartelle(context: Context, nomeDb: String): List<Graph.Cartella> =
-        Graph.cartelleCon(OneDriveAuth.token(context), nomeDb)
-
-    /** Legge la coda dalla cartella salvata; null se il file non c'è. Bloccante. */
-    fun leggi(context: Context): Graph.FileCoda? {
-        val c = cartella(context) ?: throw Exception("Cartella del DB non ancora trovata")
-        return Graph.leggiCoda(OneDriveAuth.token(context), c)
     }
 
     // ── Il giro di invio ─────────────────────────────────────────────────────────
@@ -108,7 +96,7 @@ object CodaOneDrive {
 
     private fun giro(context: Context): Esito {
         val cartella = cartella(context)
-            ?: throw Exception("OneDrive non configurato: collegalo da Impostazioni")
+            ?: throw Exception("Nessun DB scelto: Impostazioni → OneDrive → Scegli il DB")
         val token = OneDriveAuth.token(context)
         val importati = DbHelper.importati(context)
         val adottate = adottaVecchiaCoda(context, importati)

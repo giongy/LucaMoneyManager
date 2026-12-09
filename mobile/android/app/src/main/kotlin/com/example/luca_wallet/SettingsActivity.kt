@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.ListView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -15,7 +16,6 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -61,26 +61,27 @@ class SettingsActivity : AppCompatActivity() {
         tvOdCartella = findViewById(R.id.tvOdCartella)
         tvOdEsito    = findViewById(R.id.tvOdEsito)
         btnOdCollega = findViewById(R.id.btnOdCollega)
-        btnOdCartella = findViewById(R.id.btnOdCartella)
-        btnOdProva   = findViewById(R.id.btnOdProva)
+        btnOdDb      = findViewById(R.id.btnOdCartella)
         btnOdCollega.setOnClickListener { collegaOScollega() }
-        btnOdCartella.setOnClickListener { trovaCartella() }
-        btnOdProva.setOnClickListener { provaLettura() }
+        btnOdDb.setOnClickListener { scegliDb() }
         aggiornaOneDrive()
     }
 
-    // ── OneDrive (coda via Graph, docs/DISEGNO_CODA_GRAPH.md) ──────────────────────
+    // ── OneDrive: account, e la cartella del DB e della coda ──────────────────────
+    //
+    // Un posto solo. Si collega l'account, poi si sceglie il DB navigando le cartelle di OneDrive
+    // dentro l'app (il selettore di file di Android non le mostra): la cartella del DB è anche
+    // quella in cui il telefono scrive pending.jsonl, perché è lì che il desktop la cerca.
 
     private lateinit var tvOdAccount: TextView
     private lateinit var tvOdCartella: TextView
     private lateinit var tvOdEsito: TextView
     private lateinit var btnOdCollega: MaterialButton
-    private lateinit var btnOdCartella: MaterialButton
-    private lateinit var btnOdProva: MaterialButton
+    private lateinit var btnOdDb: MaterialButton
 
     private fun esito(msg: String) { tvOdEsito.text = msg }
 
-    /** Ridisegna la sezione: account, cartella, quali pulsanti hanno senso adesso. */
+    /** Ridisegna la sezione: account, DB scelto, quali pulsanti hanno senso adesso. */
     private fun aggiornaOneDrive() {
         lifecycleScope.launch {
             val utente = withContext(Dispatchers.IO) {
@@ -89,17 +90,21 @@ class SettingsActivity : AppCompatActivity() {
             }
             val collegato = utente != null
             val cartella = CodaOneDrive.cartella(this@SettingsActivity)
+            val nome = DbOneDrive.nome(this@SettingsActivity)
             tvOdAccount.text = if (collegato) "Collegato come $utente" else "Non collegato"
-            tvOdCartella.text = cartella?.let { "Cartella: ${it.percorso}" } ?: "Cartella del DB non ancora trovata"
+            tvOdCartella.text = if (cartella != null && nome != null) {
+                "DB: ${unisci(cartella.percorso, nome)}\nLa coda pending.jsonl sta nella stessa cartella."
+            } else {
+                "Nessun DB scelto"
+            }
             btnOdCollega.text = if (collegato) "Scollega" else "Collega OneDrive"
-            btnOdCartella.isEnabled = collegato
-            btnOdProva.isEnabled = collegato && cartella != null
+            btnOdDb.isEnabled = collegato
         }
     }
 
     private fun esitoDaIo(msg: String) = runOnUiThread { esito(msg) }
 
-    /** Login nel browser se non collegato, altrimenti scollega (e dimentica la cartella). */
+    /** Login nel browser se non collegato, altrimenti scollega (e dimentica la scelta del DB). */
     private fun collegaOScollega() {
         lifecycleScope.launch {
             try {
@@ -107,7 +112,7 @@ class SettingsActivity : AppCompatActivity() {
                 val account = withContext(Dispatchers.IO) { OneDriveAuth.account(this@SettingsActivity) }
                 if (account != null) {
                     withContext(Dispatchers.IO) { OneDriveAuth.signOut(this@SettingsActivity) }
-                    CodaOneDrive.salvaCartella(this@SettingsActivity, null)
+                    DbOneDrive.dimentica(this@SettingsActivity)
                     esito("Scollegato")
                     aggiornaOneDrive()
                 } else {
@@ -115,9 +120,9 @@ class SettingsActivity : AppCompatActivity() {
                         runOnUiThread {
                             esito(errore?.let { "Accesso non riuscito: $it" } ?: "Collegato")
                             aggiornaOneDrive()
-                            // Appena collegati, la cartella si cerca da sola: è il passo successivo
-                            // obbligato, e chiederlo con un altro tocco non aggiunge niente.
-                            if (errore == null && CodaOneDrive.cartella(this@SettingsActivity) == null) trovaCartella()
+                            // Appena collegati si apre il navigatore: scegliere il DB è il passo
+                            // successivo obbligato, e chiederlo con un altro tocco non aggiunge niente.
+                            if (errore == null && !DbOneDrive.configurato(this@SettingsActivity)) scegliDb()
                         }
                     }
                 }
@@ -127,60 +132,92 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Cerca su OneDrive il file del DB aperto: la coda va nella sua cartella. */
-    private fun trovaCartella() {
-        val nome = CodaOneDrive.nomeDb(this)
-        if (nome == null) { esito("Apri prima il DB dalla schermata principale"); return }
-        esito("Cerco \"$nome\" su OneDrive…")
-        lifecycleScope.launch {
-            try {
-                val trovate = withContext(Dispatchers.IO) { CodaOneDrive.cercaCartelle(this@SettingsActivity, nome) }
-                when (trovate.size) {
-                    0 -> esito("Nessun file \"$nome\" trovato su OneDrive. Se l'hai appena creato, riprova fra qualche minuto: la ricerca di OneDrive arriva in ritardo.")
-                    1 -> sceglieCartella(trovate[0])
-                    else -> MaterialAlertDialogBuilder(this@SettingsActivity)
-                        .setTitle("In quale cartella sta il DB?")
-                        .setItems(trovate.map { it.percorso }.toTypedArray()) { _, i -> sceglieCartella(trovate[i]) }
-                        .show()
+    /**
+     * Navigatore delle cartelle di OneDrive. Si entra nelle cartelle e si tocca il file `.db`:
+     * quella cartella diventa la cartella del DB e della coda. Si mostrano solo cartelle e file
+     * `.db`, così l'elenco resta corto e non si può scegliere un file sbagliato.
+     */
+    private fun scegliDb() {
+        val righe = mutableListOf<String>()
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, righe)
+        val lista = ListView(this).apply { this.adapter = adapter }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("OneDrive")
+            .setView(lista)
+            .setNegativeButton("Annulla", null)
+            .show()
+
+        val pila = mutableListOf<Graph.Voce>()      // dalla radice alla cartella aperta
+        var azioni = listOf<(() -> Unit)?>()         // per riga: cosa fa il tocco (null = niente)
+        var inCarico = false
+
+        fun percorso(p: List<Graph.Voce>): String = "/" + p.drop(1).joinToString("/") { it.nome }
+
+        // Carica il contenuto dell'ultima cartella di `nuova` (vuota = radice) e, se riesce,
+        // la rende la cartella aperta. Se non riesce resta dov'era.
+        fun apri(nuova: List<Graph.Voce>) {
+            if (inCarico) return
+            inCarico = true
+            dialog.setTitle("Carico…")
+            lifecycleScope.launch {
+                try {
+                    val (percorsoPila, figli) = withContext(Dispatchers.IO) {
+                        val token = OneDriveAuth.token(this@SettingsActivity)
+                        val p = nuova.ifEmpty { listOf(Graph.radice(token)) }
+                        p to Graph.figli(token, p.last())
+                    }
+                    pila.clear(); pila += percorsoPila
+                    val cartelle = figli.filter { it.cartella }
+                    val db = figli.filter { !it.cartella && it.nome.endsWith(".db", ignoreCase = true) }
+                    val nuoveAzioni = mutableListOf<(() -> Unit)?>()
+                    righe.clear()
+                    if (pila.size > 1) {
+                        righe.add("⬆   ..")
+                        nuoveAzioni.add { apri(pila.dropLast(1)) }
+                    }
+                    for (c in cartelle) {
+                        righe.add("📁   ${c.nome}")
+                        nuoveAzioni.add { apri(pila + c) }
+                    }
+                    for (f in db) {
+                        righe.add("🗄   ${f.nome}")
+                        nuoveAzioni.add {
+                            val qui = pila.last()
+                            dialog.dismiss()
+                            sceglie(Graph.Cartella(qui.driveId, qui.id, percorso(pila)), f.nome)
+                        }
+                    }
+                    if (cartelle.isEmpty() && db.isEmpty()) {
+                        righe.add("(nessuna cartella e nessun file .db qui)")
+                        nuoveAzioni.add(null)
+                    }
+                    azioni = nuoveAzioni
+                    adapter.notifyDataSetChanged()
+                    lista.setSelection(0)
+                    dialog.setTitle(percorso(pila))
+                } catch (e: Exception) {
+                    dialog.setTitle(if (pila.isEmpty()) "OneDrive" else percorso(pila))
+                    esito("Non riesco a leggere OneDrive: ${e.message}")
+                    if (pila.isEmpty()) dialog.dismiss()
+                } finally {
+                    inCarico = false
                 }
-            } catch (e: Exception) {
-                esito("Ricerca non riuscita: ${e.message}")
             }
         }
+
+        lista.setOnItemClickListener { _, _, pos, _ -> azioni.getOrNull(pos)?.invoke() }
+        apri(emptyList())
     }
 
-    private fun sceglieCartella(c: Graph.Cartella) {
-        CodaOneDrive.salvaCartella(this, c)
-        esito("Cartella trovata: ${c.percorso}")
+    private fun sceglie(cartella: Graph.Cartella, nomeDb: String) {
+        DbOneDrive.salvaScelta(this, cartella, nomeDb)
+        esito("Scelto: ${unisci(cartella.percorso, nomeDb)}. Il DB si scarica tornando alla schermata principale.")
         aggiornaOneDrive()
-        // Primo giro subito: allinea la copia locale e recupera le righe della vecchia coda.
+        // Primo giro della coda subito: allinea la copia locale e manda ciò che aspettava.
         InvioCodaWorker.enqueue(this)
     }
 
-    /** FASE 1: legge pending.jsonl via Graph e dice cosa c'è, senza scrivere niente. */
-    private fun provaLettura() {
-        esito("Leggo pending.jsonl da OneDrive…")
-        lifecycleScope.launch {
-            val msg = withContext(Dispatchers.IO) {
-                try {
-                    val f = CodaOneDrive.leggi(this@SettingsActivity)
-                    if (f == null) {
-                        "pending.jsonl non c'è in quella cartella: lo creerà il telefono al primo invio."
-                    } else {
-                        val righe = f.testo.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-                        val daImportare = righe.count { r ->
-                            try { !JSONObject(r).optBoolean("applied", false) } catch (_: Exception) { false }
-                        }
-                        "Letto pending.jsonl: ${righe.size} righe, $daImportare da importare · " +
-                        "${f.dimensione} byte · modificato ${f.modificato}"
-                    }
-                } catch (e: Exception) {
-                    "Lettura non riuscita: ${e.message}"
-                }
-            }
-            esito(msg)
-        }
-    }
+    private fun unisci(percorso: String, nome: String) = (if (percorso.endsWith("/")) percorso else "$percorso/") + nome
 
     private fun applySettings(enabled: Boolean, intervalHours: Int) {
         getSharedPreferences("luca_wallet", MODE_PRIVATE).edit()

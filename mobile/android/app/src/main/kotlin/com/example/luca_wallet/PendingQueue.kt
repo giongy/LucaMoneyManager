@@ -62,7 +62,7 @@ object PendingQueue {
 
     private val lock = Any()
 
-    /** La coda è utilizzabile se il telefono sa dove scriverla: OneDrive collegato e cartella trovata. */
+    /** La coda è utilizzabile se il telefono sa dove scriverla: la cartella del DB scelta in Impostazioni. */
     fun isAvailable(context: Context): Boolean = CodaOneDrive.cartella(context) != null
 
     // ── File locali ──────────────────────────────────────────────────────────────
@@ -208,6 +208,16 @@ object PendingQueue {
 
     /** Salva l'ultima copia letta del file su OneDrive. */
     fun salvaCache(context: Context, testo: String) = synchronized(lock) { scriviTesto(context, CACHE, testo) }
+
+    /**
+     * Dimentica ciò che il telefono sa della coda di una cartella (copia letta e movimenti
+     * inviati), quando la cartella cambia o si scollega l'account: descrivono un altro file. Non
+     * tocca l'outbox, cioè i movimenti mai partiti.
+     */
+    fun dimenticaCoda(context: Context) = synchronized(lock) {
+        atomico(context, CACHE).delete()
+        atomico(context, INVIATE).delete()
+    }
 
     /**
      * Mette nell'outbox una riga venuta da fuori (la vecchia coda SAF, una volta sola), se il

@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Graph: la coda si scrive su OneDrive via rete, non più attraverso l'app OneDrive. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Per dire "offline" subito all'avvio, invece di aspettare il timeout di una richiesta. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 
     <application
         android:allowBackup="true"

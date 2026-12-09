@@ -2,6 +2,7 @@ package com.example.luca_wallet
 
 import android.app.Activity
 import android.content.Context
+import com.microsoft.identity.client.AcquireTokenParameters
 import com.microsoft.identity.client.AcquireTokenSilentParameters
 import com.microsoft.identity.client.AuthenticationCallback
 import com.microsoft.identity.client.IAccount
@@ -56,6 +57,33 @@ object OneDriveAuth {
         )
     }
 
+    /**
+     * Rifà l'accesso quando il token non si rinnova più da sé (password cambiata, mesi senza
+     * usare l'app). Con un account ancora collegato non si può usare [signIn] (in modalità
+     * account singolo lo rifiuta): si chiede un token interattivo per quell'account. Senza
+     * account, è un login normale. Main thread; [account] letto prima su IO.
+     */
+    fun accedi(
+        activity: Activity,
+        app: ISingleAccountPublicClientApplication,
+        account: IAccount?,
+        onDone: (String?) -> Unit
+    ) {
+        if (account == null) { signIn(activity, app, onDone); return }
+        app.acquireToken(
+            AcquireTokenParameters.Builder()
+                .startAuthorizationFromActivity(activity)
+                .forAccount(account)
+                .withScopes(SCOPES)
+                .withCallback(object : AuthenticationCallback {
+                    override fun onSuccess(result: IAuthenticationResult) = onDone(null)
+                    override fun onError(e: MsalException) = onDone(e.message ?: e.errorCode)
+                    override fun onCancel() = onDone("Accesso annullato")
+                })
+                .build()
+        )
+    }
+
     /** Scollega l'account (toglie anche i token dalla cache). Bloccante. */
     fun signOut(context: Context) {
         app(context).signOut()
@@ -81,7 +109,7 @@ object OneDriveAuth {
                     .build()
             ).accessToken
         } catch (_: MsalUiRequiredException) {
-            throw LoginRichiesto("Serve accedere di nuovo a OneDrive: Impostazioni → Collega")
+            throw LoginRichiesto("Serve accedere di nuovo a OneDrive: apri l'app e tocca Ricollega")
         }
     }
 }

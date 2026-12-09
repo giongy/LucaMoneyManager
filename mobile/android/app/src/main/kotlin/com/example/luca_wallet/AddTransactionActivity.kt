@@ -120,7 +120,12 @@ class AddTransactionActivity : AppCompatActivity() {
     }
 
     private suspend fun loadAll() {
-        accounts = withContext(Dispatchers.IO) { DbHelper.getAllAccounts() }
+        // Dal widget questa schermata può essere la prima di un processo nuovo: la copia locale
+        // del DB non è ancora aperta da nessuno.
+        accounts = withContext(Dispatchers.IO) {
+            DbHelper.apriSeServe(this@AddTransactionActivity)
+            DbHelper.getAllAccounts()
+        }
         val names = accounts.map { "${it.icon} ${it.name}${if (it.isFavorite) " ⭐" else ""}" }
         val ad = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, names)
         actvAccount.setAdapter(ad)
@@ -187,7 +192,7 @@ class AddTransactionActivity : AppCompatActivity() {
         // sempre, quindi meglio dirlo subito.
         if (!PendingQueue.isAvailable(this)) {
             Toast.makeText(this,
-                "OneDrive non collegato: collegalo da Impostazioni per inserire movimenti",
+                "Per inserire movimenti scegli prima il DB: Impostazioni → OneDrive",
                 Toast.LENGTH_LONG).show()
             return
         }

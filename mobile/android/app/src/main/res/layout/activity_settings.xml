@@ -74,7 +74,8 @@
 
     </LinearLayout>
 
-    <!-- Sezione: OneDrive (la coda del telefono scritta via Graph, docs/DISEGNO_CODA_GRAPH.md) -->
+    <!-- Sezione: OneDrive. Un posto solo: account, e il DB scelto navigando le cartelle; la coda
+         pending.jsonl sta nella stessa cartella (docs/DISEGNO_CODA_GRAPH.md) -->
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
@@ -95,7 +96,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Account con cui il telefono scrive la coda dei movimenti"
+            android:text="Da qui il telefono legge il DB e scrive i movimenti da importare"
             android:textAppearance="?attr/textAppearanceBodySmall"
             android:textColor="?attr/colorOnSurfaceVariant"/>
 
@@ -135,16 +136,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Trova cartella"/>
+                android:text="Scegli il DB"/>
 
         </LinearLayout>
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnOdProva"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Prova a leggere la coda"/>
 
         <TextView
             android:id="@+id/tvOdEsito"

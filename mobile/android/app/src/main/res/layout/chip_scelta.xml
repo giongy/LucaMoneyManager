@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Un chip di categoria dell'inserimento, creato dal codice (AddTransactionActivity). Scelto:
+     fondo e bordo d'accento; senza la spunta, così il chip non cambia larghezza al tocco. -->
+<com.google.android.material.chip.Chip xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/Widget.Material3.Chip.Filter"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:textSize="15sp"
+    android:textColor="@color/text"
+    app:checkedIconVisible="false"
+    app:chipBackgroundColor="@color/chip_sfondo"
+    app:chipStrokeColor="@color/chip_bordo"
+    app:chipMinHeight="40dp"/>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fondo dei chip di categoria: accento trasparente se scelto, superficie altrimenti. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true" android:color="#4058a6ff"/>
+    <item android:color="@color/surface"/>
+</selector>

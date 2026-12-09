@@ -216,6 +216,13 @@ object DbHelper {
         return favorites.ifEmpty { querySubCategories(type, onlyMobile = false) }
     }
 
+    /** Tutte le sottocategorie del tipo, marcate o no: le "Altre…" dell'inserimento. */
+    fun getAllSubCategories(type: String): List<Category> {
+        if (!isConfigured) return emptyList()
+        ensureOpen()
+        return querySubCategories(type, onlyMobile = false)
+    }
+
     private fun querySubCategories(type: String, onlyMobile: Boolean): List<Category> {
         val mobileFilter = if (onlyMobile) "AND c.mobile_favorite = 1" else ""
         return db!!.rawQuery("""

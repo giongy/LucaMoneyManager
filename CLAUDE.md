@@ -1621,7 +1621,7 @@ Dashboard · Conti (tipi, valute, icone emoji, colori) · Transazioni (split, ta
 - DB condiviso con desktop via OneDrive (ContentResolver SAF)
 - `DbHelper.kt` — accesso SQLite, gestione URI OneDrive, sync_meta
 - `MainActivity.kt` — lista conti preferiti, swipe-to-refresh, ContentObserver per auto-reload dopo sync OneDrive
-- `AddTransactionActivity.kt` — inserimento transazione con selezione categoria via BottomSheet
+- `AddTransactionActivity.kt` — inserimento: importo grande col tastierino dell'app (niente tastiera di sistema, che compare solo per la nota in un dialog), categorie preferite come chip a un tocco, «Altre…» apre il BottomSheet con l'elenco completo
 - `AccountsWidget.kt` — widget home screen statico (7 righe), aggiornamento con WorkManager
 - `SyncWorker.kt` — sync periodico configurabile (1-24h) da Impostazioni
 - `onStop()` chiude il DB → sblocca il file per OneDrive

@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Inserimento di un movimento (AddTransactionActivity). L'importo si scrive col tastierino
+     dell'app, sempre a schermo: niente tastiera di sistema che copre metà della pagina. Le
+     categorie preferite (Categorie → 📱 sul desktop) sono chip a un tocco; "Altre…" apre l'elenco
+     completo. La tastiera di sistema compare solo per la nota, in un dialog. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -10,6 +14,7 @@
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"/>
 
+    <!-- Parte alta: scorre solo se lo schermo è basso; tastierino e Salva restano fermi. -->
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -20,9 +25,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="8dp">
 
-            <!-- Tipo -->
+            <!-- Tipo: il colore del pulsante scelto lo dà il codice (rosso, verde, blu) -->
             <com.google.android.material.button.MaterialButtonToggleGroup
                 android:id="@+id/toggleType"
                 android:layout_width="match_parent"
@@ -52,137 +60,139 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Trasf."/>
+                    android:text="Giroconto"/>
 
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
-            <Space android:layout_width="match_parent" android:layout_height="20dp"/>
+            <!-- Importo: lo scrive il tastierino, colorato per tipo. Si rimpicciolisce da solo se
+                 la cifra è lunga (autoSize vuole un'altezza fissa, non wrap_content). -->
+            <TextView
+                android:id="@+id/tvAmount"
+                android:layout_width="match_parent"
+                android:layout_height="76dp"
+                android:layout_marginTop="16dp"
+                android:gravity="center"
+                android:maxLines="1"
+                android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="tnum"
+                android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="28sp"
+                android:autoSizeMaxTextSize="52sp"
+                android:text="0 €"/>
 
-            <!-- Importo -->
-            <com.google.android.material.textfield.TextInputLayout
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            <!-- Nota: un tocco apre il dialog con la tastiera -->
+            <TextView
+                android:id="@+id/tvNote"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="2dp"
+                android:background="?attr/selectableItemBackground"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:padding="8dp"
+                android:text="✎ aggiungi una nota"
+                android:textColor="@color/text_dim"
+                android:textSize="15sp"/>
+
+            <!-- Categorie preferite (uscita/entrata) -->
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/chipsCategorie"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Importo"
-                app:prefixText="€ ">
+                android:layout_marginTop="12dp"
+                app:chipSpacingHorizontal="8dp"
+                app:singleSelection="true"
+                app:selectionRequired="true"/>
 
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etAmount"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:inputType="numberDecimal"
-                    android:imeOptions="actionDone"/>
-
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <Space android:layout_width="match_parent" android:layout_height="16dp"/>
-
-            <!-- Data -->
-            <com.google.android.material.textfield.TextInputLayout
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="Data"
-                app:endIconMode="custom"
-                app:endIconDrawable="@drawable/ic_calendar">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etDate"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:focusable="false"
-                    android:clickable="true"
-                    android:inputType="none"/>
-
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <Space android:layout_width="match_parent" android:layout_height="16dp"/>
-
-            <!-- Categoria (nascosta per trasferimento) -->
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/tilCategory"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="Categoria"
-                app:endIconMode="custom"
-                app:endIconDrawable="@drawable/ic_chevron_down">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etCategory"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:focusable="false"
-                    android:clickable="true"
-                    android:inputType="none"/>
-
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <Space android:layout_width="match_parent" android:layout_height="16dp"/>
-
-            <!-- Conto -->
-            <com.google.android.material.textfield.TextInputLayout
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="Conto">
-
-                <AutoCompleteTextView
-                    android:id="@+id/actvAccount"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:inputType="none"/>
-
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <Space android:layout_width="match_parent" android:layout_height="16dp"/>
-
-            <!-- A conto (solo trasferimento) -->
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/tilToAccount"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="A conto"
-                android:visibility="gone">
-
-                <AutoCompleteTextView
-                    android:id="@+id/actvToAccount"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:inputType="none"/>
-
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <Space android:layout_width="match_parent" android:layout_height="16dp"/>
-
-            <!-- Descrizione (opzionale) -->
-            <com.google.android.material.textfield.TextInputLayout
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="Descrizione (opzionale)">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etDescription"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:inputType="textCapSentences"
-                    android:imeOptions="actionDone"/>
-
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <Space android:layout_width="match_parent" android:layout_height="32dp"/>
-
-            <!-- Salva -->
+            <!-- Conto di arrivo, al posto delle categorie nel giroconto -->
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSave"
+                android:id="@+id/btnToAccount"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="12dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textSize="16sp"
+                android:visibility="gone"/>
+
+            <!-- Conto e data -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Salva"/>
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAccount"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="56dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="8dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textSize="16sp"/>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDate"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="56dp"
+                    android:maxLines="1"
+                    android:textSize="16sp"/>
+
+            </LinearLayout>
 
         </LinearLayout>
 
     </ScrollView>
+
+    <!-- Tastierino -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <LinearLayout style="@style/RigaTasti">
+            <Button android:id="@+id/k7" style="@style/Tasto" android:text="7"/>
+            <Button android:id="@+id/k8" style="@style/Tasto" android:text="8"/>
+            <Button android:id="@+id/k9" style="@style/Tasto" android:text="9"/>
+        </LinearLayout>
+
+        <LinearLayout style="@style/RigaTasti">
+            <Button android:id="@+id/k4" style="@style/Tasto" android:text="4"/>
+            <Button android:id="@+id/k5" style="@style/Tasto" android:text="5"/>
+            <Button android:id="@+id/k6" style="@style/Tasto" android:text="6"/>
+        </LinearLayout>
+
+        <LinearLayout style="@style/RigaTasti">
+            <Button android:id="@+id/k1" style="@style/Tasto" android:text="1"/>
+            <Button android:id="@+id/k2" style="@style/Tasto" android:text="2"/>
+            <Button android:id="@+id/k3" style="@style/Tasto" android:text="3"/>
+        </LinearLayout>
+
+        <LinearLayout style="@style/RigaTasti">
+            <Button android:id="@+id/kVirgola" style="@style/Tasto" android:text=","/>
+            <Button android:id="@+id/k0" style="@style/Tasto" android:text="0"/>
+            <!-- Tenuto premuto cancella tutto -->
+            <Button android:id="@+id/kCanc" style="@style/Tasto" android:text="⌫"/>
+        </LinearLayout>
+
+    </LinearLayout>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnSave"
+        android:layout_width="match_parent"
+        android:layout_height="60dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="16dp"
+        android:text="Salva"
+        android:textSize="17sp"/>
 
 </LinearLayout>

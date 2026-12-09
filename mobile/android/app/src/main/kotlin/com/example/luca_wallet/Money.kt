@@ -21,8 +21,8 @@ object Money {
     }
     private val df = DecimalFormat("#,##0.00", symbols)
 
-    // Simbolo per le valute comuni; per le altre si usa il codice ISO.
-    private fun symbolFor(currency: String): String = when (currency.uppercase()) {
+    /** Simbolo per le valute comuni; per le altre il codice ISO. Lo usa anche l'importo dell'inserimento. */
+    fun symbolFor(currency: String): String = when (currency.uppercase()) {
         "EUR" -> "€"
         "USD" -> "$"
         "GBP" -> "£"

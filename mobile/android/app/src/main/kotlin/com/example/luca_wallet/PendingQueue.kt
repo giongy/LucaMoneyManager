@@ -137,10 +137,14 @@ object PendingQueue {
         val bytes = content.toByteArray(Charsets.UTF_8)
         val errori = mutableListOf<String>()
         for (mode in listOf("w", "rw", "wt")) {
+            // Cosa ha restituito il provider, letto PRIMA di scrivere: se la scrittura fallisce è
+            // l'unico modo di sapere se il descrittore era in sola lettura, una pipe, ecc.
+            var fdInfo = "non aperto"
             try {
                 val pfd = context.contentResolver.openFileDescriptor(uri, mode)
                     ?: throw Exception("il provider non ha restituito un descrittore")
                 pfd.use { p ->
+                    fdInfo = descriviFd(p)
                     java.io.FileOutputStream(p.fileDescriptor).use { out ->
                         out.write(bytes)
                         out.flush()
@@ -151,12 +155,64 @@ object PendingQueue {
                 try { context.contentResolver.notifyChange(uri, null) } catch (_: Exception) {}
                 return
             } catch (e: Exception) {
-                errori += "\"$mode\": ${e.message}"
+                errori += "• \"$mode\" ($fdInfo): ${e.javaClass.simpleName}: ${e.message}"
             }
         }
-        // Tutte e tre le modalità rifiutate: il messaggio le elenca, così l'errore a schermo dice
-        // quale strada il provider ha chiuso e come, invece di un solo EBADF opaco.
-        throw Exception("Scrittura della coda non riuscita — " + errori.joinToString(" · "))
+        // Tutte e tre le modalità rifiutate: il messaggio le elenca con lo stato del documento,
+        // così l'errore a schermo dice quale strada il provider ha chiuso e come, invece di un
+        // solo EBADF opaco.
+        throw Exception("Scrittura della coda non riuscita.\n\n" +
+                        descriviDocumento(context, uri) + "\n\n" + errori.joinToString("\n"))
+    }
+
+    // ── Diagnostica della scrittura ──────────────────────────────────────────────
+
+    /**
+     * Descrive il descrittore che il provider ha restituito: in che modo è aperto davvero (letto
+     * da /proc/self/fdinfo, che riporta i flag effettivi, non quelli chiesti) e su cosa punta
+     * (/proc/self/fd: un file nella cache del provider, una pipe, un file proxy). Serve a capire
+     * un "EBADF" in scrittura, che vuol dire proprio "descrittore non aperto in scrittura".
+     */
+    private fun descriviFd(pfd: android.os.ParcelFileDescriptor): String {
+        val n = pfd.fd
+        val accesso = try {
+            val flags = java.io.File("/proc/self/fdinfo/$n").readLines()
+                .firstOrNull { it.startsWith("flags:") }
+                ?.substringAfter(':')?.trim()?.toInt(8)
+            when (flags?.and(3)) {
+                0 -> "sola lettura"
+                1 -> "sola scrittura"
+                2 -> "lettura+scrittura"
+                else -> "accesso ignoto"
+            }
+        } catch (_: Exception) { "accesso ignoto" }
+        val bersaglio = try { android.system.Os.readlink("/proc/self/fd/$n") }
+                        catch (_: Exception) { "?" }
+        return "$accesso, $bersaglio"
+    }
+
+    /**
+     * Stato del documento lato SAF: se il provider lo dichiara scrivibile (FLAG_SUPPORTS_WRITE)
+     * e quali permessi persistenti l'app tiene su quell'URI. Separa "OneDrive non lo considera
+     * scrivibile" da "l'app non ha il permesso" da "OneDrive dice sì ma poi non scrive".
+     */
+    private fun descriviDocumento(context: Context, uri: Uri): String {
+        val flags = try {
+            context.contentResolver.query(
+                uri, arrayOf(android.provider.DocumentsContract.Document.COLUMN_FLAGS),
+                null, null, null
+            )?.use { c -> if (c.moveToFirst()) c.getInt(0) else null }
+        } catch (_: Exception) { null }
+        val scrivibile = when (flags?.and(android.provider.DocumentsContract.Document.FLAG_SUPPORTS_WRITE)) {
+            null -> "flag non leggibili"
+            0    -> "dichiarato NON scrivibile"
+            else -> "dichiarato scrivibile"
+        }
+        val perm = context.contentResolver.persistedUriPermissions.firstOrNull { it.uri == uri }
+        val permessi = if (perm == null) "nessun permesso persistente"
+                       else "permessi " + (if (perm.isReadPermission) "lettura " else "") +
+                            (if (perm.isWritePermission) "scrittura" else "(niente scrittura)")
+        return "Documento: $scrivibile · $permessi · provider ${uri.authority}"
     }
 
     /**

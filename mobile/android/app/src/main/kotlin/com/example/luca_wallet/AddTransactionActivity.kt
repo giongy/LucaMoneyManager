@@ -2,6 +2,8 @@ package com.example.luca_wallet
 
 import android.app.Activity
 import android.app.DatePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -14,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Dispatchers
@@ -208,8 +211,26 @@ class AddTransactionActivity : AppCompatActivity() {
             setResult(Activity.RESULT_OK)
             finish()
         } catch (e: Exception) {
-            Toast.makeText(this, "Errore: ${e.message}", Toast.LENGTH_LONG).show()
+            mostraErrore(e.message ?: e.javaClass.simpleName)
             btnSave.isEnabled = true
         }
+    }
+
+    /**
+     * Errore di salvataggio in un dialog, non in un toast: da Android 12 un toast si ferma a due
+     * righe, e la diagnostica della scrittura (una riga per modalità tentata) veniva tagliata
+     * proprio dove serviva. "Copia" la mette negli appunti per poterla incollare.
+     */
+    private fun mostraErrore(msg: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Movimento non salvato")
+            .setMessage(msg)
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Copia") { _, _ ->
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("Errore coda", msg))
+                Toast.makeText(this, "Errore copiato negli appunti", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 }

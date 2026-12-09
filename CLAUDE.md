@@ -38,11 +38,12 @@ sopravvive al lavoro che descrive diventa un secondo posto dove cercare la verit
 - **Build:** `mvn package` oppure `tools\build\build.bat`
 
 ### Android
-- **Linguaggio:** Kotlin (Java 17 compat), Gradle Kotlin DSL
+- **Linguaggio:** Kotlin (Java 21 compat), Gradle Kotlin DSL
 - **UI:** AndroidX + Material Design 3, min SDK 26, target SDK 35
 - **App ID:** `com.example.luca_wallet`, versione 2.1 (versionCode 3)
 - **Path:** `mobile/android/`
-- **CI/CD:** GitHub Actions — APK firmato automatico su push a master
+- **OneDrive:** via **Microsoft Graph** (MSAL), non attraverso l'app OneDrive — vedi "Android" in fondo
+- **CI/CD:** GitHub Actions — APK firmato automatico su push a master (release `latest`, asset `app-release.apk`). Niente SDK Android in locale: compila solo la CI
 
 ---
 
@@ -1616,13 +1617,121 @@ Dashboard · Conti (tipi, valute, icone emoji, colori) · Transazioni (split, ta
 
 ---
 
-## Android — note specifiche
+## Android: il DB e la coda via Microsoft Graph (dal 2026-12-09)
 
-- DB condiviso con desktop via OneDrive (ContentResolver SAF)
-- `DbHelper.kt` — accesso SQLite, gestione URI OneDrive, sync_meta
-- `MainActivity.kt` — lista conti preferiti, swipe-to-refresh, ContentObserver per auto-reload dopo sync OneDrive
+Il telefono **non scrive mai nel DB**. Ne legge una copia locale in sola lettura e mette i
+movimenti nella coda `pending.jsonl` accanto al DB; il desktop la importa (`importPending`,
+idempotente su `imported_pending`) e marca le righe `applied`. Il formato delle righe e tutto il
+lato desktop sono quelli di prima.
+
+**Cosa è cambiato il 2026-12-09, e perché.** Fino ad allora DB e coda passavano dall'app OneDrive
+via SAF. Quel giorno OneDrive ha cominciato a **dichiarare la coda non scrivibile**: per qualsiasi
+modalità (`w`, `rw`, `wt`) restituiva la propria copia in cache aperta in sola lettura → `write
+failed: EBADF`. Nessuna impostazione lato utente lo cambia, e Microsoft non ha mai promesso che
+l'app OneDrive lasci scrivere le app di terzi: la strada supportata è Graph. Era anche la causa
+del vecchio «non carica mai in background senza uno swipe nell'app OneDrive». ⚠️ **Non tornare a
+SAF** nemmeno per leggere il DB, che lì funzionava: con due vie le scelte da fare sono due (il
+file col selettore di Android, la cartella su Graph), ed era proprio il giro macchinoso che
+l'utente ha bocciato provando l'app da zero.
+
+### Un posto solo: Impostazioni → OneDrive
+
+«Collega OneDrive», poi «Scegli il DB»: un **navigatore delle cartelle di OneDrive dentro l'app**
+(il selettore di Android non le mostra) che elenca solo cartelle e file `.db`. Toccando il DB,
+quella cartella diventa la cartella del DB **e** della coda: la coda sta accanto al DB perché è
+lì che il desktop la cerca (`pendingQueuePath`). Si salvano `driveId` + **id della cartella** +
+nome del DB, e i file si indirizzano come `/drives/{d}/items/{cartella}:/{nome}:` — per cartella,
+non per id del file, così un file cancellato e ricreato resta raggiungibile.
+
+⚠️ **Cambiando cartella, o scollegando l'account, si dimentica ciò che il telefono sapeva della
+coda di prima** (`PendingQueue.dimenticaCoda`: copia letta e movimenti inviati). Non è pulizia:
+la riconciliazione (qui sotto) rimanderebbe nella cartella nuova tutte le righe inviate a quella
+vecchia, perché il DB nuovo non le ha importate — e il desktop dell'altro DB le importerebbe.
+L'outbox invece resta: sono movimenti mai partiti, e partono verso la cartella scelta.
+
+### Il DB: si scarica solo se è cambiato (`DbOneDrive`)
+
+Confronto sul **cTag** (cambia col contenuto; l'eTag anche per un rinomina). Il file nuovo si
+scarica a parte, si controlla — dimensione attesa, si apre come SQLite — e solo allora prende il
+posto della copia vecchia con un **rename**: un download a metà non lascia mai il telefono senza
+DB. Una connessione aperta continua a leggere la copia vecchia finché `DbHelper` non la riapre
+(`usaFile` → `daRiaprire`, alla prossima query): chiuderla subito la strapperebbe a una lettura
+in corso su un altro thread.
+
+### La coda: outbox, poi un PUT condizionato (`PendingQueue`, `CodaOneDrive`, `InvioCodaWorker`)
+
+```
+Salva → outbox.jsonl (filesDir, AtomicFile: non può fallire per la rete)
+      → InvioCodaWorker (WorkManager, vincolo rete) → CodaOneDrive.sincronizza:
+        GET pending.jsonl + eTag (404 = vuoto) · aggiunge per id · riconcilia · annulla
+        PUT con If-Match: eTag  (If-None-Match: * se non c'era) · 412/409 → rilegge, max 3
+        → confermaInvio (toglie dall'outbox solo la fotografia) · salvaCache
+```
+
+Le regole che lo tengono in piedi:
+
+1. **`If-Match` sull'eTag è ciò che non cancella il lavoro del desktop.** Il PUT riscrive il file
+   intero: senza condizione, una riscrittura del desktop (righe marcate `applied`) arrivata fra il
+   GET e il PUT sparirebbe in silenzio.
+2. **Si aggiunge per `id`**: se il PUT riesce ma la risposta si perde, il giro dopo trova le righe
+   già lì e non le duplica.
+3. **Il giro toglie dall'outbox solo ciò che stava nella sua fotografia** (presa sotto lock): quello
+   che si salva mentre il giro è in rete resta per il giro dopo.
+4. **Annullare non cancella una riga**: accoda `{"op":"cancel","id":…}`, che il giro applica
+   marcando la riga `applied` + `cancelled` (il desktop la salta già). L'operazione si accoda
+   **anche** se il movimento era ancora nell'outbox: il worker può averlo già fotografato.
+5. **Riconciliazione**: le righe inviate negli ultimi 60 giorni che non stanno più nel file e che
+   il DB non ha importato si rimandano (copie di conflitto del client OneDrive del PC, riscritture
+   che le hanno scavalcate). Sempre sicuro, perché il desktop non importa due volte lo stesso id.
+   ⚠️ **Gira solo se `imported_pending` della copia locale si legge**: senza, una riga potata dal
+   desktop dopo l'import sembrerebbe persa, e la si rimanderebbe.
+6. **L'invio lo accoda chi salva** (`AddTransactionActivity`), non la schermata principale al
+   ritorno: dal widget l'inserimento si apre da solo e nessuno raccoglierebbe il risultato.
+
+### Il saldo: delta per id, non per `applied`
+
+Il saldo mostrato somma le pendenti (`PendingQueue.deltasByAccount`). ⚠️ **Una pendente si conta
+se il suo `id` non è in `imported_pending` della copia del DB che si sta mostrando**, non se è
+`applied:false`: coda e DB arrivano in momenti diversi, e col flag una riga già importata sul PC
+ma non ancora nella copia del telefono sparirebbe dal saldo per un po'. Per id, ciò che il DB
+contiene si esclude e ciò che non contiene si aggiunge, qualunque sia la freschezza dei due.
+Se `imported_pending` non si legge si ricade sul flag. Stesso criterio per «Da importare».
+
+### Il controllo a ogni avvio
+
+A ogni avvio, swipe e ritorno da Impostazioni — e quando l'app torna in primo piano dopo almeno
+due minuti — `MainActivity` controlla rete, token silenzioso e DB nella cartella (scaricandolo
+se è cambiato), poi allinea la coda. L'esito sta **sempre** nel sottotitolo, sotto il nome del
+DB: `OneDrive ✓` · `offline · dati del …` · `⚠ accesso a OneDrive scaduto` (dialog
+**Ricollega**) · `⚠ DB non trovato su OneDrive` (rimando a Impostazioni).
+
+⚠️ **«Ricollega» non è un nuovo login**: in modalità account singolo MSAL rifiuta `signIn` se un
+account c'è già. Per un token scaduto si chiede un token **interattivo per quell'account**
+(`OneDriveAuth.accedi`); solo senza account si fa un login vero.
+
+### Login e registrazione
+
+MSAL Android, account singolo, solo account Microsoft personali (`consumers`), permesso delegato
+`Files.ReadWrite`. Il **client ID** sta in `res/raw/auth_config.json` e non è un segreto (app
+pubblica, niente client secret). ⚠️ **Il redirect è legato alla firma dell'APK**: l'hash
+`QvZmezu95LbuA64ERd3d7wykVvY=` (certificato `CN=LucaMoney` della CI) deve coincidere in **tre**
+posti — `AndroidManifest.xml` (`BrowserTabActivity`), `auth_config.json` (URL-encoded) e la
+registrazione sul portale Entra. Cambiando keystore il login smette di funzionare finché non si
+aggiornano tutti e tre; le build di debug, firmate diversamente, non fanno login per costruzione.
+
+### I file
+
+- `OneDriveAuth.kt` — MSAL: login, token silenzioso (`LoginRichiesto` se serve l'utente), «Ricollega»
+- `Graph.kt` — HTTP nudo verso Graph: navigazione cartelle, metadati e download del DB, lettura e scrittura condizionata della coda
+- `DbOneDrive.kt` — la scelta di cartella e DB, e il download quando cambia
+- `CodaOneDrive.kt` — il giro di invio della coda, sotto un lock di processo
+- `PendingQueue.kt` — tutto locale: `outbox.jsonl`, `inviate.jsonl`, `coda-cache.jsonl`, saldo e «Da importare»
+- `InvioCodaWorker.kt` — un giro alla volta, con rete; login da rifare → notifica, l'outbox resta
+- `DbHelper.kt` — la copia locale in sola lettura: conti, categorie, `imported_pending`
+- `MainActivity.kt` — conti preferiti, controllo a ogni avvio, stato nel sottotitolo
 - `AddTransactionActivity.kt` — inserimento: importo grande col tastierino dell'app (niente tastiera di sistema, che compare solo per la nota in un dialog), categorie preferite come chip a un tocco, «Altre…» apre il BottomSheet con l'elenco completo
-- `AccountsWidget.kt` — widget home screen statico (7 righe), aggiornamento con WorkManager
-- `SyncWorker.kt` — sync periodico configurabile (1-24h) da Impostazioni
-- `onStop()` chiude il DB → sblocca il file per OneDrive
+- `SettingsActivity.kt` — Impostazioni: sync periodico, OneDrive (account e navigatore delle cartelle)
+- `SyncWorker.kt` — DB + coda + widget: periodico (1-24h, da Impostazioni) e una tantum dal widget
+- `AccountsWidget.kt` — widget home screen statico (7 righe). Il pulsante di aggiornamento accoda un `SyncWorker` invece di scaricare nel ricevitore: un download può durare più dei secondi concessi a un broadcast
+- `onStop()` chiude la connessione al DB locale e accoda un giro di invio
 - Tutti gli elementi widget devono essere `<ImageView>` o `<TextView>`, mai `<View>` base (non è nell'allowlist RemoteViews)

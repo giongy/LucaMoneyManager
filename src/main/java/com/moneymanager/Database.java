@@ -2785,8 +2785,9 @@ public class Database {
     }
 
     // ── Import coda pendenti da Android (pending.jsonl) ──────────────────────────
-    // Android non scrive più nel DB condiviso: accoda le transazioni in un file JSON-lines
-    // `pending.jsonl` accanto al DB su OneDrive. Qui, all'avvio, le importiamo nel DB vero.
+    // Android non scrive mai nel DB condiviso: accoda le transazioni in un file JSON-lines
+    // `pending.jsonl` accanto al DB su OneDrive (via Microsoft Graph, vedi CLAUDE.md «Android»).
+    // Qui, all'avvio, le importiamo nel DB vero.
     // Ogni riga ha un `id` (UUID) usato per l'idempotenza (tabella imported_pending): se il DB
     // è già stato aggiornato e sincronizzato ma la riga della coda non è ancora arrivata marcata
     // `applied` sul telefono, l'id già registrato ci impedisce di importarla due volte.
@@ -2799,9 +2800,10 @@ public class Database {
     }
 
     /**
-     * Crea pending.jsonl vuoto accanto al DB se non esiste. Serve perché OneDrive su Android non
-     * consente ad app esterne di CREARE nuovi documenti via SAF (solo di aprire file esistenti):
-     * il file deve esistere già, così Android lo può selezionare con OpenDocument e scriverci.
+     * Crea pending.jsonl vuoto accanto al DB se non esiste. Nato quando il telefono scriveva via
+     * SAF, che non sa creare documenti su OneDrive; dal 2026-12-09 il telefono scrive via Graph e
+     * il file lo sa creare da sé (PUT con If-None-Match: *), quindi questo non è più necessario,
+     * solo innocuo: un file già lì fa rispondere 412 al telefono, che rilegge e riprova.
      * Best-effort: se la creazione fallisce (permessi, path), non è fatale.
      */
     private void ensurePendingQueueExists() {
@@ -2828,7 +2830,7 @@ public class Database {
      */
     public List<Map<String, Object>> importPending() throws SQLException {
         Path queue = pendingQueuePath();
-        ensurePendingQueueExists();   // garantisce che il file esista per la selezione da Android
+        ensurePendingQueueExists();   // il file c'è da subito, anche prima del primo invio dal telefono
         if (!Files.exists(queue)) return List.of();
 
         // Impronta (size+mtime) PRIMA della lettura: la riscrittura in fondo sostituisce il file

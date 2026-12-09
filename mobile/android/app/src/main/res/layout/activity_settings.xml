@@ -75,7 +75,7 @@
     </LinearLayout>
 
     <!-- Sezione: OneDrive. Un posto solo: account, e il DB scelto navigando le cartelle; la coda
-         pending.jsonl sta nella stessa cartella (docs/DISEGNO_CODA_GRAPH.md) -->
+         pending.jsonl sta nella stessa cartella (CLAUDE.md, «Android») -->
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"

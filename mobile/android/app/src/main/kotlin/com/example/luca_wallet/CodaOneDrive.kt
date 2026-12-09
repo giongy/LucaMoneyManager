@@ -8,7 +8,7 @@ import java.time.format.DateTimeFormatter
 
 /**
  * La coda `pending.jsonl` su OneDrive, raggiunta via Microsoft Graph invece che attraverso l'app
- * OneDrive (che dal 2026-12-09 la dichiara non scrivibile: vedi docs/DISEGNO_CODA_GRAPH.md).
+ * OneDrive (che dal 2026-12-09 la dichiara non scrivibile: vedi CLAUDE.md, «Android»).
  *
  * Qui sta la parte che va in rete: dove sta la coda ([cartella]) e il giro di invio
  * ([sincronizza]). Ciò che aspetta di partire e ciò che il telefono sa della coda sta in

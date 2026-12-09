@@ -2,7 +2,7 @@
 
 > Mappa completa di **cosa parte, in quale ordine, e dove vive cosa**.
 > Riferimento per orientarsi prima di modificare il codice.
-> Per l'app Android vedi [mobile/android/](../mobile/android/) — questo file copre solo il desktop.
+> Per l'app Android vedi `CLAUDE.md`, «Android», e [mobile/android/](../mobile/android/) — questo file copre solo il desktop.
 
 > **Nota sui riferimenti:** i link puntano al file e citano il **nome del metodo**, non il numero
 > di riga. I numeri di riga invecchiano male e diventano silenziosamente sbagliati; i nomi no.
@@ -472,8 +472,14 @@ esistenti). Non è un caso reale — non esistono backup anteriori alla v20 — 
 `touchSyncMeta()` e `imported_pending` in `importPending()`. Le altre 22 sì.
 
 ### Coda pendenti dal telefono
-L'app Android apre il DB in **sola lettura** e accoda gli inserimenti in un `pending.jsonl` accanto
-al database. È il desktop a importarli: `importPending()` legge la coda, salta gli id già presenti
+L'app Android legge una copia del DB in **sola lettura** e accoda gli inserimenti in un
+`pending.jsonl` accanto al database. Dal 2026-12-09 entrambi i file passano da **Microsoft
+Graph** e non più dall'app OneDrive, che la coda non la lascia più scrivere: il telefono scarica
+il DB quando cambia e riscrive la coda con un PUT condizionato all'eTag. Per il desktop non cambia
+niente, perché il file lo porta giù il client OneDrive del PC come prima. Il disegno lato telefono
+è in `CLAUDE.md`, «Android».
+
+È il desktop a importarli: `importPending()` legge la coda, salta gli id già presenti
 in `imported_pending` (idempotenza) e aggancia il tag di sistema `phone` tramite `phoneTagId()` —
 un unico punto deterministico. Viene invocata da `init()` a ogni avvio.
 
@@ -719,5 +725,6 @@ essere visibile (no riavvio JVM).
 
 ---
 
-Per dubbi sul lato Android vedi [mobile/android/](../mobile/android/) (struttura indipendente,
-condivide solo il file `.db` e la coda `pending.jsonl` via OneDrive).
+Per il lato Android vedi `CLAUDE.md`, «Android: il DB e la coda via Microsoft Graph», e il codice
+in [mobile/android/](../mobile/android/) (struttura indipendente, condivide solo il file `.db` e
+la coda `pending.jsonl` via OneDrive).

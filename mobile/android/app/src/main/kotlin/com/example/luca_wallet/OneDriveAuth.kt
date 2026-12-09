@@ -14,7 +14,7 @@ import com.microsoft.identity.client.exception.MsalException
 import com.microsoft.identity.client.exception.MsalUiRequiredException
 
 /**
- * Login Microsoft per scrivere la coda su OneDrive via Graph (docs/DISEGNO_CODA_GRAPH.md).
+ * Login Microsoft per scrivere la coda su OneDrive via Graph (CLAUDE.md, «Android»).
  *
  * MSAL in modalità account singolo, solo account personali (res/raw/auth_config.json). Il login
  * si fa una volta nel browser; poi il token si rinnova in silenzio, anche da un worker.

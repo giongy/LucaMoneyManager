@@ -21,7 +21,7 @@ import java.util.UUID
  *    "account_id":3,"to_account_id":null,"description":"pranzo"}
  *
  * Dal 2026-12-09 il file si scrive via Microsoft Graph ([CodaOneDrive]), perché l'app OneDrive lo
- * dichiara non scrivibile. Il disegno è in docs/DISEGNO_CODA_GRAPH.md. Qui stanno tre file privati
+ * dichiara non scrivibile. Il disegno è in CLAUDE.md, «Android». Qui stanno tre file privati
  * dell'app, in `filesDir`:
  *
  *  - `outbox.jsonl`     ciò che aspetta di partire: movimenti nuovi e annullamenti

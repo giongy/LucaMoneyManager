@@ -6,8 +6,8 @@ portfolio, scheduled transactions and reports — in a desktop app built with Ja
 backed by a plain SQLite file.
 
 **No account, no subscription, no cloud service.** Your data is a single `.db` file on your own
-disk. Put it in a synced folder (OneDrive, Dropbox…) and the **Android companion app** reads the
-same file — no server in between.
+disk. Put it in a synced folder (OneDrive, Dropbox…) to use it on more than one PC; keep it on
+OneDrive and the **Android companion app** works with the same file — no server of ours in between.
 
 ![Dashboard](anonimizzate/home.png)
 
@@ -160,15 +160,22 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full startup sequence, 
 ## Android companion app
 
 A lightweight Android app (Kotlin, Material Design 3, min SDK 26) sharing the same SQLite database via OneDrive:
-- Account balance overview with favorites
-- Quick transaction entry with a category picker (shortened to the categories flagged as mobile favourites on the desktop)
+- Account balance overview with favorites, including what you entered on the phone and the desktop hasn't imported yet
+- Quick transaction entry: a big amount typed on an on-screen keypad, and the categories flagged as mobile favourites on the desktop one tap away
 - Home screen widget (account balances)
 - Periodic background sync via WorkManager
 
-**The phone never writes to the shared database.** It opens a local copy read-only and appends new
+**The phone never writes to the shared database.** It keeps a local read-only copy and appends new
 entries to a `pending.jsonl` queue next to the database; the desktop imports the queue at startup,
 skipping entries it has already seen. This avoids two writers on a OneDrive-synced file — the
 situation that produces conflict copies and, at worst, a corrupted database.
+
+The phone talks to OneDrive directly through **Microsoft Graph** (one-time Microsoft sign-in, then
+silent): it picks the database folder in an in-app folder browser, downloads the database only
+when it has changed, and writes the queue with a conditional upload, so a concurrent change made
+by the desktop is never overwritten. Entries are saved on the phone first and sent when there is
+a connection. Building the Android app yourself needs your own app registration on the Microsoft
+Entra portal: client ID and signature hash go in `res/raw/auth_config.json` and in the manifest.
 
 ---
 

@@ -125,20 +125,38 @@ object PendingQueue {
      * standard di DocumentsProvider.openDocument, quella su cui i provider agganciano il
      * "documento modificato → carica". Senza truncate è sicura SOLO perché da Android il file non
      * si accorcia mai: si scrive sempre l'esistente più una riga (append) o l'identico (touch).
+     *
+     * Il ripiego scatta sulla SCRITTURA, non solo sull'apertura. Il caso che l'ha imposto: il
+     * provider accetta "w" ma restituisce un descrittore non aperto in scrittura, e l'errore
+     * arriva solo alla write ("write failed: EBADF"). Prima il ripiego guardava solo l'apertura,
+     * quindi non scattava mai. Ritentare è sicuro: ogni tentativo riscrive il contenuto INTERO
+     * da inizio file, e il contenuto non è mai più corto di quello già presente. "rw" viene
+     * prima di "wt" perché non tronca, come "w"; "wt" resta l'ultima risorsa.
      */
     private fun writeAll(context: Context, uri: Uri, content: String) {
-        val pfd = try { context.contentResolver.openFileDescriptor(uri, "w") }
-                  catch (_: Exception) { null }
-            ?: context.contentResolver.openFileDescriptor(uri, "wt")!!
-        pfd.use { p ->
-            java.io.FileOutputStream(p.fileDescriptor).use { out ->
-                out.write(content.toByteArray(Charsets.UTF_8))
-                out.flush()
-                try { p.fileDescriptor.sync() } catch (_: Exception) {}
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        val errori = mutableListOf<String>()
+        for (mode in listOf("w", "rw", "wt")) {
+            try {
+                val pfd = context.contentResolver.openFileDescriptor(uri, mode)
+                    ?: throw Exception("il provider non ha restituito un descrittore")
+                pfd.use { p ->
+                    java.io.FileOutputStream(p.fileDescriptor).use { out ->
+                        out.write(bytes)
+                        out.flush()
+                        try { p.fileDescriptor.sync() } catch (_: Exception) {}
+                    }
+                }
+                // Best-effort: notifica gli observer locali (widget/UI); non influenza l'upload OneDrive.
+                try { context.contentResolver.notifyChange(uri, null) } catch (_: Exception) {}
+                return
+            } catch (e: Exception) {
+                errori += "\"$mode\": ${e.message}"
             }
         }
-        // Best-effort: notifica gli observer locali (widget/UI); non influenza l'upload OneDrive.
-        try { context.contentResolver.notifyChange(uri, null) } catch (_: Exception) {}
+        // Tutte e tre le modalità rifiutate: il messaggio le elenca, così l'errore a schermo dice
+        // quale strada il provider ha chiuso e come, invece di un solo EBADF opaco.
+        throw Exception("Scrittura della coda non riuscita — " + errori.joinToString(" · "))
     }
 
     /**

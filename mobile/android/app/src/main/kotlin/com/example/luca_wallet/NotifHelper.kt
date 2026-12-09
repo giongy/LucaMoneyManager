@@ -38,4 +38,27 @@ object NotifHelper {
             .build()
         NotificationManagerCompat.from(context).notify(NOTIF_ID, notification)
     }
+
+    /**
+     * Problema con OneDrive che richiede l'utente (login scaduto): i movimenti salvati restano
+     * sul telefono, ma non partono finché non si ricollega. Id diverso da quello del DB, così
+     * le due notifiche non si sostituiscono a vicenda.
+     */
+    fun notifyOneDrive(context: Context, testo: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_refresh)
+            .setContentTitle("Movimenti non inviati a OneDrive")
+            .setContentText(testo)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(testo))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(NOTIF_ID_ONEDRIVE, notification)
+    }
+
+    private const val NOTIF_ID_ONEDRIVE = 2
 }

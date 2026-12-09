@@ -45,6 +45,26 @@ object DbHelper {
         }
     } catch (_: Exception) { null }
 
+    /**
+     * Gli id delle righe di coda che la copia del DB sul telefono ha già importato (tabella
+     * `imported_pending`, scritta dal desktop). È il criterio con cui PendingQueue decide cosa
+     * contare nel saldo. Connessione propria in sola lettura, come [readLastModifiedFromPath]:
+     * la chiama anche il worker, quando la connessione principale non è aperta.
+     *
+     * @return null se non si può dire (DB non scelto, tabella assente, file in riscrittura):
+     *         il chiamante ricade sul flag `applied` della coda.
+     */
+    fun importati(context: Context): Set<String>? {
+        val path = localPath ?: getSavedPath(context) ?: return null
+        return try {
+            SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY).use { tmp ->
+                tmp.rawQuery("SELECT id FROM imported_pending", null).use { c ->
+                    buildSet { while (c.moveToNext()) c.getString(0)?.let { add(it) } }
+                }
+            }
+        } catch (_: Exception) { null }
+    }
+
     // ── Preferences ───────────────────────────────────────────────────────────
 
     fun savePrefs(context: Context, path: String?, uri: String?) {

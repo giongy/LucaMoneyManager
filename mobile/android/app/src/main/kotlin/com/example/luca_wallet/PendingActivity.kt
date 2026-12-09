@@ -23,14 +23,15 @@ import kotlinx.coroutines.withContext
  * l'inserimento resta in AddTransactionActivity — e non si modifica: per correggere un importo si
  * annulla e si reinserisce.
  *
- * Il bottone "Forza upload" ritocca il file (contenuto identico) per sollecitarne la
- * sincronizzazione OneDrive.
+ * "Invia ora" fa subito un giro di invio a OneDrive (CodaOneDrive.sincronizza), invece di
+ * aspettare il worker; in testa alla pagina c'è l'esito dell'ultimo giro.
  */
 class PendingActivity : AppCompatActivity() {
 
     private lateinit var recycler: RecyclerView
     private lateinit var tvEmpty: TextView
-    private lateinit var btnForce: MaterialButton
+    private lateinit var tvHint: TextView
+    private lateinit var btnInvia: MaterialButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,31 +43,26 @@ class PendingActivity : AppCompatActivity() {
 
         recycler = findViewById(R.id.recyclerPending)
         tvEmpty  = findViewById(R.id.tvEmpty)
-        btnForce = findViewById(R.id.btnForceUpload)
+        tvHint   = findViewById(R.id.tvHint)
+        btnInvia = findViewById(R.id.btnForceUpload)
         recycler.layoutManager = LinearLayoutManager(this)
-        btnForce.isEnabled = PendingQueue.isAvailable(this)
-        btnForce.setOnClickListener { forceUpload() }
+        btnInvia.isEnabled = PendingQueue.isAvailable(this)
+        btnInvia.setOnClickListener { inviaOra() }
 
         load()
     }
 
-    /**
-     * Sollecita a mano l'upload della coda su OneDrive (touch del file + refresh del provider,
-     * vedi PendingQueue.forceUploadNow) e riporta l'esito in un toast — incluso se OneDrive
-     * gestisce o no la richiesta di refresh, utile per diagnosticare la sync che non parte.
-     */
-    private fun forceUpload() {
-        btnForce.isEnabled = false
+    /** Un giro di invio adesso, con l'esito in un toast; poi ricarica l'elenco. */
+    private fun inviaOra() {
+        btnInvia.isEnabled = false
         lifecycleScope.launch {
-            val res = withContext(Dispatchers.IO) { PendingQueue.forceUploadNow(this@PendingActivity) }
-            val msg = when {
-                res == null            -> "Coda non configurata"
-                res.refreshSupported   -> "Upload sollecitato: OneDrive ha accettato il refresh"
-                res.touched            -> "File ritoccato (refresh non supportato da OneDrive) — se non si carica, apri l'app OneDrive"
-                else                   -> "Impossibile leggere il file coda — apri l'app OneDrive per caricarlo"
+            val msg = withContext(Dispatchers.IO) {
+                try { "OneDrive: " + CodaOneDrive.sincronizza(this@PendingActivity).descrizione() }
+                catch (e: Exception) { "Invio non riuscito: ${e.message}" }
             }
             Toast.makeText(this@PendingActivity, msg, Toast.LENGTH_LONG).show()
-            btnForce.isEnabled = true
+            btnInvia.isEnabled = true
+            load()
         }
     }
 
@@ -91,10 +87,14 @@ class PendingActivity : AppCompatActivity() {
                             }
                         },
                         accountName = accountNames[e.accountId] ?: "?",
-                        id          = e.id
+                        id          = e.id,
+                        inAttesa    = e.inAttesa
                     )
                 }
             }
+            val esito = CodaOneDrive.ultimoEsito(this@PendingActivity)
+            tvHint.text = "Movimenti inseriti dal telefono, non ancora importati dal desktop." +
+                (esito?.let { "\nUltimo invio a OneDrive: $it" } ?: "")
             if (rows.isEmpty()) {
                 tvEmpty.visibility = View.VISIBLE
                 recycler.visibility = View.GONE
@@ -121,7 +121,10 @@ class PendingActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Marca la riga come annullata sulla coda (I/O su OneDrive → fuori dal main thread). */
+    /**
+     * Annulla sul telefono (outbox, scrittura locale) e accoda l'invio: su OneDrive la riga
+     * verrà marcata annullata al prossimo giro. Dal saldo sparisce subito.
+     */
     private fun doCancel(row: PendingAdapter.Row) {
         lifecycleScope.launch {
             val esito = withContext(Dispatchers.IO) {
@@ -131,6 +134,7 @@ class PendingActivity : AppCompatActivity() {
                     e.message ?: "errore sconosciuto"
                 }
             }
+            if (esito == "ok") InvioCodaWorker.enqueue(this@PendingActivity)
             val msg = when (esito) {
                 "ok"      -> "Transazione annullata"
                 // Se non è più fra le non-applicate, il desktop l'ha importata nel frattempo:

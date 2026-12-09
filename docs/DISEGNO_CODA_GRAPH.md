@@ -60,9 +60,15 @@ Salva ──► outbox.jsonl (memoria privata dell'app: non può fallire per One
    GET e il PUT (righe marcate `applied`) verrebbe sovrascritta in silenzio.
 3. **Aggiungere per id rende il reinvio innocuo.** Se il PUT riesce ma la risposta si perde, il
    giro dopo trova le righe già nel file e non le duplica.
-4. **Annullare**: una riga ancora nell'outbox si toglie e basta (non è mai partita). Una riga già
-   su OneDrive diventa un'operazione `{"op":"cancel","id":…}` nell'outbox, che il worker applica
-   marcandola `applied` + `cancelled` come oggi.
+4. **Annullare** accoda sempre un'operazione `{"op":"cancel","id":…}`, che il worker applica
+   marcando la riga `applied` + `cancelled` come oggi. Se la voce è ancora nell'outbox la si
+   toglie anche da lì, ma l'operazione serve lo stesso: il worker può averla già fotografata
+   per inviarla, e senza l'operazione arriverebbe su OneDrive una riga che l'utente crede
+   annullata. Un'operazione che non trova la sua riga si consuma senza effetti.
+5. **Il giro toglie dall'outbox solo ciò che stava nella sua fotografia**, presa in un colpo
+   solo sotto lock: quello che si salva mentre il giro è in rete resta per il giro dopo.
+6. **Lo accoda chi salva** (`AddTransactionActivity`), non la schermata principale al ritorno:
+   dal widget la schermata di inserimento si apre da sola, e nessuno raccoglierebbe il risultato.
 
 ### La rete sotto: riconciliazione
 
@@ -83,7 +89,12 @@ la copia del DB non ha ancora la transazione, e il saldo la perderebbe per un po
 annullate, il cui `id` **non è** in `imported_pending` **della copia del DB che si sta
 mostrando**. Quello che il DB contiene si esclude, quello che non contiene si aggiunge, qualunque
 sia la freschezza dei due: saldo coerente per costruzione. Stesso criterio per l'elenco
-«Da importare». Tabella assente (DB mai importato) → insieme vuoto.
+«Da importare».
+
+⚠️ **Se `imported_pending` non si legge** (DB non scelto, tabella assente, file in riscrittura) si
+ricade sul flag `applied`, e le righe di `inviate.jsonl` **non** si contano, e la riconciliazione
+**non** gira: senza il DB non si distingue una riga persa da una potata dopo l'import, e un
+insieme vuoto le conterebbe tutte.
 
 ## Dove sta il file su OneDrive
 
@@ -96,6 +107,8 @@ La coda deve stare **accanto al DB**: è lì che il desktop la cerca (`pendingQu
   se il file viene cancellato e ricreato (è successo oggi), l'indirizzo resta valido.
 - Il telefono può **creare** il file se manca (PUT con `If-None-Match: *`): sparisce il passaggio
   «seleziona pending.jsonl», e il desktop non è più l'unico a poterlo far nascere.
+- **Scegliendo un altro DB la cartella si dimentica**, e si ritrova da Impostazioni: la coda deve
+  seguire il DB, o i movimenti finirebbero nella coda del DB di prima.
 
 ## Login
 
@@ -162,13 +175,18 @@ MSAL (`BrowserTabActivity`) con lo schema `msauth`.
 
 ## Fasi
 
-| fase | cosa | come si verifica |
+| fase | cosa | stato |
 |---|---|---|
-| 0 | registrazione sul portale (tu) | si ottiene il client ID |
-| 1 | login, ricerca della cartella, **lettura** della coda via Graph — nessuna scrittura | il telefono mostra le righe del file su OneDrive |
-| 2 | outbox, worker di invio, annulla, riconciliazione | online · modalità aereo e poi rete · annulla prima e dopo l'invio · import sul desktop · desktop e telefono insieme |
-| 3 | delta per id + «Da importare» | saldo uguale prima e dopo l'import del desktop |
-| 4 | via la coda SAF, migrazione, documentazione, questo file eliminato | `CLAUDE.md`, `ARCHITECTURE.md`, `README` aggiornati |
+| 0 | registrazione sul portale | ✅ client ID `5827a21d-…` |
+| 1 | login, ricerca della cartella, **lettura** della coda via Graph — nessuna scrittura | ✅ `e5aee5c`, provata sul telefono: «0 righe» sul file vuoto |
+| 2+3 | outbox, worker di invio, annulla, riconciliazione, delta per id, «Da importare», via la coda SAF e migrazione | in prova |
+| 4 | documentazione, questo file eliminato | `CLAUDE.md`, `ARCHITECTURE.md`, `README` |
 
-La fase 1 è **sola lettura** di proposito: prova registrazione, login e indirizzo del file sui
-dati veri senza poter rovinare niente.
+La fase 1 è stata **sola lettura** di proposito: ha provato registrazione, login e indirizzo
+del file sui dati veri senza poter rovinare niente. Le fasi 2 e 3 sono andate insieme perché
+toccano le stesse funzioni di `PendingQueue`, e la coda SAF se n'è andata con loro: tenerla
+avrebbe voluto dire mantenere una scrittura che OneDrive comunque rifiuta.
+
+Prove della fase 2+3 sul telefono: inserimento online · modalità aereo, inserimento, poi rete ·
+annulla prima e dopo l'invio · import sul desktop e saldo uguale prima e dopo · desktop aperto
+mentre il telefono invia.

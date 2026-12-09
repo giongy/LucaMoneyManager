@@ -153,6 +153,8 @@ class SettingsActivity : AppCompatActivity() {
         CodaOneDrive.salvaCartella(this, c)
         esito("Cartella trovata: ${c.percorso}")
         aggiornaOneDrive()
+        // Primo giro subito: allinea la copia locale e recupera le righe della vecchia coda.
+        InvioCodaWorker.enqueue(this)
     }
 
     /** FASE 1: legge pending.jsonl via Graph e dice cosa c'è, senza scrivere niente. */

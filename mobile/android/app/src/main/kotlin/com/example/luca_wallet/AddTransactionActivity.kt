@@ -182,20 +182,20 @@ class AddTransactionActivity : AppCompatActivity() {
             Toast.makeText(this, "Seleziona il conto di destinazione", Toast.LENGTH_SHORT).show(); return
         }
 
-        // La coda richiede il file pending.jsonl configurato. Se manca (mai scelto, o primo avvio
-        // dopo l'update), riapri il DB dal menu: al termine l'app chiede di selezionare la coda.
-        // Il file lo crea il desktop nella cartella del DB (OneDrive non lascia crearlo da Android).
+        // La coda si scrive su OneDrive via Graph: serve un account collegato e la cartella del
+        // DB trovata (Impostazioni → OneDrive). Senza, il movimento resterebbe sul telefono per
+        // sempre, quindi meglio dirlo subito.
         if (!PendingQueue.isAvailable(this)) {
             Toast.makeText(this,
-                "Coda non configurata: riapri il DB dal menu e seleziona il file pending.jsonl",
+                "OneDrive non collegato: collegalo da Impostazioni per inserire movimenti",
                 Toast.LENGTH_LONG).show()
             return
         }
 
         btnSave.isEnabled = false
         try {
-            // NON scriviamo più nel DB condiviso: accodiamo sul file pending.jsonl su OneDrive.
-            // Il desktop importerà la transazione all'avvio.
+            // NON scriviamo nel DB condiviso: il movimento va nell'outbox del telefono, e da lì
+            // in pending.jsonl su OneDrive. Il desktop lo importerà all'avvio.
             withContext(Dispatchers.IO) {
                 PendingQueue.append(
                     context     = this@AddTransactionActivity,
@@ -208,6 +208,9 @@ class AddTransactionActivity : AppCompatActivity() {
                     description = etDescription.text?.toString()?.trim() ?: ""
                 )
             }
+            // L'invio lo accoda chi salva, non MainActivity al ritorno: dal widget questa
+            // schermata si apre da sola, e lì nessuno raccoglierebbe il risultato.
+            InvioCodaWorker.enqueue(this)
             setResult(Activity.RESULT_OK)
             finish()
         } catch (e: Exception) {

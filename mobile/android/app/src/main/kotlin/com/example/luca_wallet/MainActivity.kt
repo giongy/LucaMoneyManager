@@ -21,6 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.work.WorkManager
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import kotlinx.coroutines.Dispatchers
@@ -38,27 +39,13 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) onDbPicked(uri)
     }
 
-    // OpenDocument per SELEZIONARE il file coda pending.jsonl (già esistente): OneDrive non
-    // consente ad app esterne di CREARE documenti via SAF, ma mostra e lascia scrivere i file
-    // esistenti. Il file lo crea il desktop (vuoto, accanto al DB) al primo avvio.
-    private val selectQueueLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) onQueuePicked(uri)
-        else showToast("File coda non selezionato: l'inserimento da telefono resterà disabilitato")
-    }
-
     private val addTransactionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        // La transazione è stata accodata su pending.jsonl (non scritta nel DB). Il DB locale non
-        // è cambiato: ricarichiamo solo la UI, che ora somma il delta delle pendenti al saldo.
+        // Il movimento è nell'outbox del telefono (non nel DB), e l'invio l'ha già accodato
+        // AddTransactionActivity: qui si ridisegna solo il saldo, che somma le pendenti.
         if (result.resultCode == RESULT_OK) {
             lifecycleScope.launch { loadAccounts() }
-            // Sollecita l'upload OneDrive della coda: refresh esplicito del DocumentsProvider
-            // (l'equivalente dello swipe manuale), eseguito via WorkManager così sopravvive al
-            // passaggio in background. Vedi UploadKickWorker / PendingQueue.kickUpload.
-            UploadKickWorker.enqueue(this)
         }
     }
 
@@ -122,15 +109,18 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch { init() }
         SyncWorker.ensureScheduled(this)
+        // Il vecchio sollecito all'app OneDrive non esiste più: toglie un eventuale lavoro
+        // rimasto in coda da una versione precedente, che fallirebbe a ogni tentativo.
+        WorkManager.getInstance(this).cancelUniqueWork("onedrive_upload_kick")
     }
 
     // Chiudi la connessione (sola lettura) quando l'app va in background → OneDrive libero.
     override fun onStop() {
         super.onStop()
         DbHelper.closeDb()
-        // Kick garantito anche andando in background: copre il caso in cui si inserisce una
-        // transazione e si manda subito l'app in background prima del kick post-inserimento.
-        UploadKickWorker.enqueue(this)
+        // Un giro di invio anche andando in background: riprova ciò che è rimasto nell'outbox
+        // (rete assente prima, errore passeggero) senza aspettare il prossimo salvataggio.
+        if (PendingQueue.isAvailable(this)) InvioCodaWorker.enqueue(this)
     }
 
     override fun onDestroy() {
@@ -188,6 +178,23 @@ class MainActivity : AppCompatActivity() {
         } else {
             openDbAndLoad(savedPath!!, null)
         }
+        aggiornaCoda()
+    }
+
+    /**
+     * Un giro di invio subito, dopo aver mostrato i saldi: allinea la copia locale della coda con
+     * OneDrive (movimenti importati dal desktop, annullamenti) e rimanda ciò che aspetta. I saldi
+     * compaiono prima, senza attendere la rete; se il giro riesce si ridisegnano. Lo swipe aspetta
+     * anche questo, quindi la rotellina resta finché la coda non è allineata.
+     */
+    private suspend fun aggiornaCoda() {
+        if (!PendingQueue.isAvailable(this)) return
+        val errore = withContext(Dispatchers.IO) {
+            try { CodaOneDrive.sincronizza(this@MainActivity); null }
+            catch (e: OneDriveAuth.LoginRichiesto) { e.message }
+            catch (_: Exception) { null }   // rete assente o Graph giù: ci riproverà il worker
+        }
+        if (errore != null) showToast(errore) else loadAccounts()
     }
 
     /**
@@ -237,32 +244,15 @@ class MainActivity : AppCompatActivity() {
                 DbHelper.savePrefs(this@MainActivity, localPath, dbUri.toString())
                 openDbAndLoad(localPath, dbUri)
                 registerObserver(dbUri)
-                // Chiedi sempre il file coda dopo aver scelto il DB: la coda deve seguire il DB
-                // (cambiando DB, il pending.jsonl giusto sta nella nuova cartella). Selezionarla
-                // ogni volta evita di scrivere nella coda del DB precedente.
-                promptSelectQueue()
+                // La coda deve seguire il DB: cambiando DB, la cartella OneDrive salvata è quella
+                // del DB precedente, e i movimenti finirebbero nella coda sbagliata. Si dimentica,
+                // e la si ritrova da Impostazioni (dove si cerca il DB appena scelto).
+                CodaOneDrive.salvaCartella(this@MainActivity, null)
+                showToast("Per inserire movimenti dal telefono: Impostazioni → OneDrive → Trova cartella")
             } catch (e: Exception) {
                 showToast("Errore apertura file: ${e.message}")
             }
         }
-    }
-
-    /** Avvia la selezione del file coda pending.jsonl (creato dal desktop nella cartella del DB). */
-    private fun promptSelectQueue() {
-        showToast("Seleziona il file pending.jsonl (nella stessa cartella del DB)")
-        selectQueueLauncher.launch(arrayOf("*/*"))
-    }
-
-    /** File coda selezionato: salva il suo URI (permesso persistente) per le scritture future. */
-    private fun onQueuePicked(queueUri: Uri) {
-        try {
-            contentResolver.takePersistableUriPermission(
-                queueUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
-        } catch (_: Exception) {}
-        PendingQueue.saveQueueUri(this, queueUri.toString())
-        showToast("Coda configurata: gli inserimenti dal telefono verranno sincronizzati")
     }
 
     private suspend fun openDbAndLoad(path: String, uri: Uri?) {

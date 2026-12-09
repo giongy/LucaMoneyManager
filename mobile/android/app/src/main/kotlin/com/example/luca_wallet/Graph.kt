@@ -87,6 +87,46 @@ object Graph {
         (if (sopra == "/") "" else sopra) + "/" + f.optString("name")
     } catch (_: Exception) { "(percorso non disponibile)" }
 
+    /** Esito di una scrittura condizionata della coda. */
+    sealed class Scrittura {
+        data class Ok(val etag: String) : Scrittura()
+        /** Il file è cambiato dopo la lettura (o è nato nel frattempo): si rilegge e si riprova. */
+        data object Conflitto : Scrittura()
+    }
+
+    /**
+     * Riscrive `pending.jsonl` per intero, ma SOLO se è ancora la versione letta: `If-Match`
+     * sull'eTag letto, oppure `If-None-Match: *` se il file non esisteva. È ciò che impedisce di
+     * cancellare in silenzio una riscrittura del desktop (righe marcate `applied`) arrivata fra
+     * la lettura e la scrittura.
+     */
+    fun scriviCoda(token: String, cartella: Graph.Cartella, testo: String, etagLetto: String?): Scrittura {
+        val bytes = testo.toByteArray(Charsets.UTF_8)
+        val c = URL("$BASE/drives/${cartella.driveId}/items/${cartella.folderId}:/pending.jsonl:/content")
+            .openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "PUT"
+            c.connectTimeout = 15_000
+            c.readTimeout = 30_000
+            c.setRequestProperty("Authorization", "Bearer $token")
+            c.setRequestProperty("Content-Type", "text/plain")
+            if (etagLetto != null) c.setRequestProperty("If-Match", etagLetto)
+            else c.setRequestProperty("If-None-Match", "*")
+            c.doOutput = true
+            c.setFixedLengthStreamingMode(bytes.size)
+            c.outputStream.use { it.write(bytes) }
+            val codice = c.responseCode
+            val stream = if (codice >= 400) c.errorStream else c.inputStream
+            val risposta = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+            // 412: eTag non più quello letto. 409: il file è nato fra la lettura e la scrittura.
+            if (codice == 412 || codice == 409) return Scrittura.Conflitto
+            if (codice !in 200..299) throw Errore(codice, "Graph $codice: ${messaggio(risposta)}")
+            return Scrittura.Ok(JSONObject(risposta).optString("eTag"))
+        } finally {
+            c.disconnect()
+        }
+    }
+
     /**
      * Legge `pending.jsonl` dalla cartella, con eTag. Null se il file non c'è (404): non è un
      * errore, il telefono lo potrà creare alla prima scrittura.

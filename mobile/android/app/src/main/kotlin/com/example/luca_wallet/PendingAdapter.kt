@@ -20,7 +20,9 @@ class PendingAdapter(
         val description: String,
         val accountName: String,
         /** id della riga in pending.jsonl, serve per annullarla. */
-        val id: String = ""
+        val id: String = "",
+        /** Salvata sul telefono ma non ancora arrivata su OneDrive (outbox). */
+        val inAttesa: Boolean = false
     )
 
     class VH(view: View) : RecyclerView.ViewHolder(view) {
@@ -45,7 +47,8 @@ class PendingAdapter(
             else       -> "•"
         }
         holder.description.text = r.description
-        holder.date.text        = "${r.date} · ${r.accountName}"
+        holder.date.text        = "${r.date} · ${r.accountName}" +
+                                  if (r.inAttesa) " · da inviare" else ""
 
         val sign = if (r.type == "income") "+" else if (r.type == "expense") "-" else ""
         holder.amount.text = "$sign${"%.2f".format(r.amount)}"

@@ -21,6 +21,13 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 val newModified = DbHelper.readLastModifiedFromPath(path)
                 newModified != null && newModified != oldModified
             }
+            // Anche la coda, nello stesso giro: con DB e coda aggiornati insieme il saldo del
+            // widget resta giusto senza aprire l'app. Best-effort: il DB è già a posto.
+            if (PendingQueue.isAvailable(applicationContext)) {
+                withContext(Dispatchers.IO) {
+                    try { CodaOneDrive.sincronizza(applicationContext) } catch (_: Exception) { null }
+                }
+            }
             AccountsWidget.updateAll(applicationContext)
             if (changed) NotifHelper.notifyDbUpdated(applicationContext)
             Result.success()

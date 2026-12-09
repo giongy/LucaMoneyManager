@@ -1,0 +1,16 @@
+{
+  "client_id": "5827a21d-cbf8-4362-9d0d-ad723e00ac68",
+  "authorization_user_agent": "DEFAULT",
+  "redirect_uri": "msauth://com.example.luca_wallet/QvZmezu95LbuA64ERd3d7wykVvY%3D",
+  "account_mode": "SINGLE",
+  "broker_redirect_uri_registered": false,
+  "authorities": [
+    {
+      "type": "AAD",
+      "audience": {
+        "type": "PersonalMicrosoftAccount",
+        "tenant_id": "consumers"
+      }
+    }
+  ]
+}

@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Graph: la coda si scrive su OneDrive via rete, non più attraverso l'app OneDrive. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
 
     <application
         android:allowBackup="true"
@@ -40,6 +42,23 @@
             android:name=".PendingActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity"/>
+
+        <!-- Ritorno dal login Microsoft nel browser. Il path è l'hash della firma dell'APK
+             (certificato CN=LucaMoney, firmato in CI), lo stesso registrato sul portale Entra
+             e scritto, URL-encoded, in res/raw/auth_config.json: i tre devono coincidere. -->
+        <activity
+            android:name="com.microsoft.identity.client.BrowserTabActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data
+                    android:scheme="msauth"
+                    android:host="com.example.luca_wallet"
+                    android:path="/QvZmezu95LbuA64ERd3d7wykVvY="/>
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name=".AccountsWidget"

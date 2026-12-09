@@ -48,4 +48,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
     implementation("androidx.activity:activity-ktx:1.13.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+    // Login Microsoft per scrivere la coda su OneDrive via Graph (docs/DISEGNO_CODA_GRAPH.md).
+    implementation("com.microsoft.identity.client:msal:8.7.0")
 }

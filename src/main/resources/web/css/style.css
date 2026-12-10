@@ -240,7 +240,7 @@ html:not(:where([data-theme="carta"],[data-theme="warm_gray_dark"],[data-theme="
 
   /* ── Popover e menu: bianchi e opachi ── */
   & :is(.ctx-menu, .cat-picker-list, .sched-tag-dropdown, #dash-tooltip, #portfolio-ctx-menu,
-        #sched-ctx-menu, #shortcutsPanel, .nav-sub-flyout, .calc-panel) {
+        #sched-ctx-menu, #shortcutsPanel, .nav-sub-flyout, .calc-panel, #helpPop) {
     background:#ffffff !important;
     border-color:var(--border);
     box-shadow:0 10px 30px -8px rgba(38,33,28,.20), 0 2px 6px rgba(38,33,28,.06);
@@ -509,7 +509,7 @@ html:not(:where([data-theme="carta"],[data-theme="warm_gray_dark"],[data-theme="
 
   /* ── Popover e menu: opachi, un gradino sopra la card (--popover) ── */
   & :is(.ctx-menu, .cat-picker-list, .sched-tag-dropdown, #dash-tooltip, #portfolio-ctx-menu,
-        #sched-ctx-menu, #shortcutsPanel, .nav-sub-flyout, .calc-panel) {
+        #sched-ctx-menu, #shortcutsPanel, .nav-sub-flyout, .calc-panel, #helpPop) {
     background:#35322f !important;
     border-color:#4a4642;
     box-shadow:0 12px 32px rgba(0,0,0,.5);
@@ -628,7 +628,8 @@ html:not(:where([data-theme="carta"],[data-theme="warm_gray_dark"],[data-theme="
 [data-theme="glassy"] #sched-ctx-menu,
 [data-theme="glassy"] #shortcutsPanel,
 [data-theme="glassy"] .nav-sub-flyout,
-[data-theme="glassy"] .calc-panel {
+[data-theme="glassy"] .calc-panel,
+[data-theme="glassy"] #helpPop {
   background: rgba(28,34,48,.96) !important;
   border-color: rgba(255,255,255,.14);
   backdrop-filter: blur(10px) saturate(130%);
@@ -2405,6 +2406,28 @@ tr.tx-selected td { background:rgba(124,124,255,.07); }
 .ctx-item.ctx-danger { color:var(--expense); }
 .ctx-item.ctx-danger:hover { background:rgba(248,81,73,.15); }
 .ctx-separator { height:1px; background:var(--border); margin:3px 0; }
+
+/* ─── Guida dei campi: «?» accanto all'etichetta + fumetto (helpDot / ui-shell.js) ──
+   Il «?» sta spesso dentro una .form-label, che è maiuscola e spaziata: va riportato a
+   normale. Il fumetto è uno solo, figlio del body, sopra modale (1000) e calcolatrice
+   (10050); pointer-events:none perché non rubi il mouseout al «?». I quattro temi lo
+   trattano come gli altri popover (elenco :is(...) di Warm Gray, Warm Gray Dark e Vetro). */
+.help-dot {
+  display:inline-flex; align-items:center; justify-content:center;
+  width:14px; height:14px; margin-left:5px; vertical-align:1px;
+  border:1px solid currentColor; border-radius:50%;
+  font-size:9px; font-weight:700; line-height:1; letter-spacing:0; text-transform:none;
+  color:var(--txt3); cursor:help; user-select:none;
+}
+.help-dot:hover, .help-dot:focus-visible { color:var(--accent); outline:none; }
+#helpPop {
+  position:fixed; z-index:10100; display:none; max-width:330px;
+  padding:9px 12px; border-radius:8px;
+  background:var(--bg2); border:1px solid var(--border); box-shadow:0 8px 24px rgba(0,0,0,.6);
+  color:var(--txt2); font-size:var(--fs-md,12px); font-weight:400; line-height:1.5;
+  white-space:pre-line; text-transform:none; letter-spacing:normal;
+  pointer-events:none;
+}
 
 /* ─── Transazioni Pianificate ────────────────────────────────────────────── */
 /* ─── Tab (underline pill animata) ───────────────────────────────────────────

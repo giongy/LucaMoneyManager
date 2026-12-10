@@ -1048,22 +1048,31 @@ Un anticipo e i suoi rientri hanno descrizioni diverse («salami 2026», «salam
 e nessuna regola sulle parole sa dire a quale anticipo appartiene un rientro: due anticipi
 simili («salami 2026» e «salami 2027») si confondono. Il legame lo scrive l'utente, come
 **chiave** dentro la descrizione: `#salami26 salami Francesco`. Il resoconto la raggruppa con
-**«Per chiave #»** (un gruppo per chiave, «(senza chiave)» in fondo), e il modale transazione
-suggerisce sotto la descrizione le chiavi usate di recente. Il clic mette la chiave **in testa**
-al testo, al posto di quella che c'era.
+**«Per chiave #»** (un gruppo per chiave, in alto quelle con l'ultimo movimento più recente,
+«(senza chiave)» in fondo; stesso ordine per «Per descrizione»), e il modale transazione
+suggerisce sotto la descrizione le chiavi usate di recente. Il clic **aggiunge** la chiave in coda
+a quelle già scritte (`#regalo_lidia` + `#chiuso` → `#regalo_lidia #chiuso`), o in testa se non ce
+n'erano: la prima chiave non cambia mai, perché è quella su cui raggruppa il resoconto.
 
-⚠️ **La regola che riconosce la chiave sta in un posto solo: `descKey` / `DESC_KEY_RE` in
+⚠️ **La regola che riconosce la chiave sta in un posto solo: `descKey` / `descKeys` / `DESC_KEY_RE` in
 [utils.js](src/main/resources/web/js/utils.js)**. `Database.getKeyedDescriptions` filtra solo
 sul carattere `#` e restituisce le descrizioni intere: se anche il Java estraesse la chiave,
 resoconto e suggerimenti potrebbero riconoscere cose diverse.
 
 - `#` seguito da lettere, cifre, `_` o `-`; non vale se attaccato a una lettera o cifra
   (`n#12`); maiuscole indifferenti.
-- **Conta solo la prima chiave**: un movimento sta in un gruppo solo, con due verrebbe sommato
-  due volte.
+- **Per il raggruppamento conta solo la prima chiave**: un movimento sta in un gruppo solo, con
+  due verrebbe sommato due volte. Le successive sono **marcatori** (`#chiuso`) da filtrare nel
+  resoconto. ⚠️ Per questo i suggerimenti raccolgono **tutte** le chiavi (`descKeys`), non solo
+  la prima: un marcatore sta sempre dopo, e con `descKey` non verrebbe mai proposto.
 - I suggerimenti **non filtrano per categoria**, di proposito: la chiave nasce sull'anticipo e
   serve al rientro, che sta in un'altra categoria. Sono ordinati per **ultimo uso**, così le
   faccende aperte stanno davanti.
+- Nel modale del resoconto il campo **Descrizione** accetta più voci separate da virgola (basta
+  che ne contenga una) e `!` davanti per escludere: `!#chiuso` tiene le faccende non chiuse. La
+  regola sta in `_reportSearchTerms` ([analytics.js](src/main/resources/web/js/pages/analytics.js))
+  e si applica in `runReport`, **non nel DB**: la ricerca di `getTransactions` resta a voce
+  singola, quella della pagina Transazioni.
 
 Ha preso il posto di due cose: i suggerimenti di descrizione (`getTopDescriptions`) e la
 modalità «rientri con il loro anticipo» del raggruppamento per descrizione, con le correzioni a
@@ -1081,6 +1090,10 @@ e sparisce al primo salvataggio dal modale; `desc_match: 'loans'` vale come `'co
 - **Nessun test automatico** sulla logica — test manuale via UI. Fanno eccezione quattro verifiche di non regressione: `test-titoli.ps1` (portafoglio), `test-giornale.ps1` (cattura delle modifiche), `test-annulla.ps1` (annullamento, 74 scenari) e `confronta-query.ps1` (ogni lettura di `Database`, prima/dopo una modifica). Per la **resa grafica** esiste una verifica automatizzabile: vedi "Verifica visiva dell'UI" più sotto
 - ⚠️ **I banchi di prova si misurano a differenze, mai a valori assoluti.** Partono da una copia del DB vero, il cui giornale contiene già le operazioni di chi usa l'app: un controllo che pretende `COUNT(*) = 0` passa solo il primo giorno
 - **Nessun framework JS** — Vanilla JS puro
+- **Guida dei campi:** il «?» accanto a un'etichetta si fa con `helpDot(testo)` ([utils.js](src/main/resources/web/js/utils.js));
+  il fumetto è uno solo per tutta l'app, gestito in `ui-shell.js` (mouse, focus e tocco). Il testo
+  descrive il comportamento **vero**: cambiando quello, va cambiata la guida (per i resoconti
+  sta tutta in `_RM_HELP`, in `analytics.js`)
 - **Commenti sezione** con separatori Unicode `── ──`
 - **SQL:** text blocks Java (`"""..."""`)
 - Non aggiungere feature extra o refactoring non richiesti

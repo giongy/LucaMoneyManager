@@ -1172,51 +1172,74 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
   //    chiavi già usate, la più recente per prima — le faccende aperte stanno davanti, quelle
   //    chiuse scivolano via da sole. Niente filtro per categoria: la chiave nasce sull'anticipo
   //    e serve al rientro, che sta in un'altra categoria. Mentre scrivi «#sal» le chip si
-  //    restringono alle chiavi che iniziano così. Il clic mette la chiave all'inizio del testo,
-  //    al posto di quella che c'era. ──
+  //    restringono alle chiavi che iniziano così. Il clic AGGIUNGE la chiave, in coda a quelle
+  //    già scritte: «#regalo_lidia» + #chiuso = «#regalo_lidia #chiuso». La prima resta prima,
+  //    perché è quella su cui raggruppa il resoconto; le altre sono marcatori (#chiuso). ──
   (async () => {
     const wrap = document.getElementById('descSuggestions');
     const desc = document.getElementById('f_desc');
     if (!wrap || !desc) return;
 
-    // Chiavi distinte in ordine di ultimo uso. Le righe arrivano già dalla più recente, quindi
-    // la prima volta che una chiave compare è il suo ultimo uso; le altre si sommano al conteggio.
+    // Chiavi distinte in ordine di ultimo uso: TUTTE quelle di ogni descrizione, non solo la
+    // prima, altrimenti un marcatore che sta sempre dopo (#chiuso) non verrebbe mai proposto.
+    // Le righe arrivano già dalla più recente, quindi la prima volta che una chiave compare è
+    // il suo ultimo uso; le altre si sommano al conteggio.
     let rows;
     try { rows = await api.getKeyedDescriptions(); }
     catch { return; }
     const chiavi = new Map();
     for (const r of rows) {
-      const k = descKey(r.description);
-      if (!k) continue;
-      const c = chiavi.get(k);
-      if (c) c.usage_count += r.usage_count;
-      else chiavi.set(k, { key: k, last_date: r.last_date, usage_count: r.usage_count });
+      for (const k of descKeys(r.description)) {
+        const c = chiavi.get(k);
+        if (c) c.usage_count += r.usage_count;
+        else chiavi.set(k, { key: k, last_date: r.last_date, usage_count: r.usage_count });
+      }
     }
     const tutte = [...chiavi.values()];
 
-    // Toglie la prima chiave dal testo (con i soli spazi che la seguono: il resto, a capo
-    // compresi, resta com'era) e mette `k` in testa. Toglie anche un «#» rimasto solo in fondo:
-    // è chi ha cominciato a scrivere una chiave e poi ha scelto la chip — per descKey non è una
-    // chiave, e resterebbe appeso. Un «#» a metà testo invece è dell'utente, e non si tocca.
-    // Se il testo era la sola chiave, resta uno spazio dopo, pronto per continuare a scrivere.
-    const CHIAVE_E_SPAZI = new RegExp(DESC_KEY_RE.source + '[ \\t]*', 'u');
+    // La chiave che si sta scrivendo: il «#…» che finisce dove sta il cursore, anche solo «#».
+    // Se è già una chiave usata non è «a metà», è scritta: non restringe e non si sostituisce.
+    const A_META = /(?<![\p{L}\p{N}])#[\p{L}\p{N}_-]*$/u;
+    const aMeta = () => {
+      const m = A_META.exec(desc.value.slice(0, desc.selectionStart));
+      return m && !chiavi.has(m[0].toLowerCase()) ? { testo: m[0], fine: desc.selectionStart } : null;
+    };
+    // Le chiavi già nel testo, quella a metà esclusa: non si propongono una seconda volta.
+    const presenti = meta => new Set(descKeys(meta
+      ? desc.value.slice(0, meta.fine - meta.testo.length) + desc.value.slice(meta.fine) : desc.value));
+
+    // Aggiunge `k` subito dopo la prima chiave e quelle che la seguono di fila («#a #b» →
+    // «#a #b #c»); senza chiavi, la mette in testa. Così la prima resta la stessa, ovunque
+    // stia. Prima toglie la chiave che si stava scrivendo («#ch» → #chiuso), con gli spazi
+    // davanti. Se dopo la chiave non c'è testo resta uno spazio, pronto per continuare.
+    const SERIE = new RegExp(`${DESC_KEY_RE.source}(?:\\s+${DESC_KEY_RE.source})*`, 'u');
     const metti = k => {
-      const resto = desc.value
-        .replace(CHIAVE_E_SPAZI, '')
-        .replace(/(?<![\p{L}\p{N}])#\s*$/u, '')
-        .trim();
-      desc.value = `${k} ${resto}`;
+      let t = desc.value;
+      const meta = aMeta();
+      if (meta) {
+        const sx = t.slice(0, meta.fine - meta.testo.length).replace(/[ \t]+$/, '');
+        const dx = t.slice(meta.fine);
+        t = sx + (sx && dx && !/^\s/.test(dx) ? ' ' : '') + dx;
+      }
+      const m = SERIE.exec(t);
+      if (m) {
+        const fine = m.index + m[0].length, dopo = t.slice(fine);
+        t = `${t.slice(0, fine)} ${k}${/^\s/.test(dopo) ? dopo : ' ' + dopo}`;
+      } else {
+        t = `${k} ${t.trimStart()}`;
+      }
+      desc.value = t;
       desc.focus();
-      desc.setSelectionRange(desc.value.length, desc.value.length);
+      desc.setSelectionRange(t.length, t.length);
       render();
     };
 
-    // La chiave nel testo filtra le chip finché non è una di quelle già usate: scritta a metà
-    // («#sal») restringe la scelta, completa le mostra tutte, per poterla cambiare con un clic.
+    // La chiave a metà restringe le chip a quelle che iniziano così; le chiavi già scritte non
+    // si ripropongono.
     const render = () => {
-      const scritta = descKey(desc.value);
-      const lista = (scritta && !chiavi.has(scritta)
-        ? tutte.filter(c => c.key.startsWith(scritta)) : tutte).slice(0, 10);
+      const meta = aMeta(), gia = presenti(meta);
+      const pref = meta?.testo.toLowerCase();
+      const lista = tutte.filter(c => !gia.has(c.key) && (!pref || c.key.startsWith(pref))).slice(0, 10);
       wrap.replaceChildren();
       if (!lista.length) { wrap.style.display = 'none'; return; }
       // Chip via DOM (textContent): la chiave viene da una descrizione scritta dall'utente.
@@ -1231,7 +1254,11 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
       wrap.style.display = 'flex';
     };
 
+    // Anche al clic e ai tasti: la chiave «a metà» dipende da dove sta il cursore, che si sposta
+    // senza scrivere.
     desc.addEventListener('input', render);
+    desc.addEventListener('click', render);
+    desc.addEventListener('keyup', render);
     render();
   })();
 

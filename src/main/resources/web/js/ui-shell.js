@@ -124,6 +124,49 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && document.body.classList.contains('nav-open')) closeMobileNav();
 });
 
+/* ─── Guida dei campi (helpDot, in utils.js) ─────────────────────────────── */
+// Un fumetto solo per tutta l'app, figlio del body e in position:fixed: dentro un modale
+// verrebbe tagliato dal corpo che scorre. Si apre col mouse, col focus da tastiera e col tocco
+// (sul telefono via LAN non c'è hover); si chiude uscendo dal «?», con un clic altrove, con Esc
+// o scorrendo, perché un fumetto rimasto fermo mentre il campo si sposta punterebbe al vuoto.
+const _helpPop = document.createElement('div');
+_helpPop.id = 'helpPop';
+_helpPop.setAttribute('role', 'tooltip');
+document.body.appendChild(_helpPop);
+let _helpDot = null;
+
+function _showHelp(dot) {
+  _helpDot = dot;
+  _helpPop.textContent = dot.dataset.help || '';
+  _helpPop.style.display = 'block';
+  // Sotto il «?», allineato a sinistra; sopra se sotto non c'è posto. Sempre dentro la finestra.
+  const r = dot.getBoundingClientRect(), p = _helpPop.getBoundingClientRect();
+  _helpPop.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - p.width - 8)) + 'px';
+  _helpPop.style.top  = (r.bottom + 6 + p.height <= innerHeight - 8
+    ? r.bottom + 6 : Math.max(8, r.top - 6 - p.height)) + 'px';
+}
+function _hideHelp() { _helpDot = null; _helpPop.style.display = 'none'; }
+
+document.addEventListener('mouseover', e => {
+  const d = e.target.closest?.('.help-dot');
+  if (d && d !== _helpDot) _showHelp(d);
+});
+document.addEventListener('mouseout', e => {
+  if (_helpDot && e.target === _helpDot && !_helpDot.contains(e.relatedTarget)) _hideHelp();
+});
+document.addEventListener('focusin',  e => { if (e.target.classList?.contains('help-dot')) _showHelp(e.target); });
+document.addEventListener('focusout', e => { if (e.target === _helpDot) _hideHelp(); });
+// Il clic sul «?» apre (è la strada del tocco) e non chiude: col mouse il fumetto è già aperto
+// dal passaggio, e un interruttore lo farebbe sparire proprio mentre lo si vuole leggere.
+document.addEventListener('click', e => {
+  const d = e.target.closest?.('.help-dot');
+  if (d) { e.preventDefault(); _showHelp(d); }
+  else if (_helpDot) _hideHelp();
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && _helpDot) _hideHelp(); });
+window.addEventListener('scroll', () => { if (_helpDot) _hideHelp(); }, true);
+window.addEventListener('resize', () => { if (_helpDot) _hideHelp(); });
+
 /* ─── Titlebar drag ──────────────────────────────────────────────────────── */
 let drag=false, startX, startY, winX, winY;
 const titlebar = document.getElementById('titlebar');

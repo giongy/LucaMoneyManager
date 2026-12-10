@@ -2726,7 +2726,13 @@ async function _updateReportHeader(r) {
     chips.push(chip(`€ ${opL[f.amount_op]||f.amount_op} ${fmt.currency(f.amount_val)}`));
   }
 
-  if (f.search) chips.push(chip(`🔍 "${f.search}"`));
+  if (f.search) {
+    const { si, no } = _reportSearchTerms(f.search);
+    const parti = [];
+    if (si.length) parti.push(si.map(v => `"${v}"`).join(' o '));
+    if (no.length) parti.push('non ' + no.map(v => `"${v}"`).join(' né '));
+    if (parti.length) chips.push(chip(`🔍 ${parti.join(' · ')}`));
+  }
 
   if (f.has_attachment) chips.push(chip(f.has_attachment === '1' ? '📎 Con allegato' : '📎 Senza allegato'));
 
@@ -2801,7 +2807,6 @@ async function runReport(quiet = false) {
     if (ids.length > 1) filters.category_ids = ids;
     else                filters.category_id  = ids[0];
   }
-  if (f.search)         filters.search         = f.search;
   if (f.has_attachment) filters.has_attachment = f.has_attachment;
 
   const resultsEl = document.getElementById('rResults');
@@ -2826,9 +2831,69 @@ async function runReport(quiet = false) {
       return true;
     });
   }
+  // Descrizione: più voci e voci da escludere, vedi _reportSearchTerms.
+  const cerca = _reportSearchTerms(f.search);
+  const si = cerca.si.map(v => v.toLowerCase()), no = cerca.no.map(v => v.toLowerCase());
+  if (si.length || no.length) {
+    txs = txs.filter(t => {
+      const d = (t.description || '').toLowerCase();
+      return (!si.length || si.some(v => d.includes(v))) && !no.some(v => d.includes(v));
+    });
+  }
 
   renderReportResults(txs, groupby, chartType, catMap, f.view || 'groups', _reportDescMatch(f));
 }
+
+// Guida dei campi del modale resoconto, mostrata dal «?» accanto a ogni etichetta (helpDot).
+// ⚠️ Descrive il comportamento vero di runReport e renderReportResults: cambiando quello
+// (ordine delle righe, grafici ammessi, come si combinano tag e ricerca) va cambiato anche qui.
+const _RM_HELP = {
+  name: `Facoltativo. Con un nome il resoconto si salva e compare fra i Resoconti nella barra laterale, pronto da riaprire.
+Senza nome è un filtro temporaneo: lo vedi subito, ma non resta fra i salvati.`,
+  range: `Le date dei movimenti da considerare.
+I periodi come «Ultimi 3 mesi» o «Da inizio anno» seguono il calendario: riaprendo il resoconto fra un mese, le date si spostano da sole.
+«Personalizza…» fissa due date che restano sempre quelle.
+Altri periodi si aggiungono dalla pagina Periodi.`,
+  accounts: `Tocca i conti da includere; nessuno selezionato = tutti.
+Contano anche i trasferimenti che arrivano su quei conti, non solo quelli che partono.
+Compaiono solo i conti aperti.`,
+  type: `Entrate, uscite o trasferimenti.
+Con «Tutti», i trasferimenti contano nel numero di movimenti ma non nei totali di entrate e uscite: spostano soldi fra due conti tuoi, non ne fanno entrare né uscire.`,
+  reconciled: `La spunta di verifica che metti nella pagina Transazioni, colonna Stato.
+«Solo da verificare» mostra i movimenti che non hai ancora controllato.`,
+  cats: `Scegli dalla tendina, una alla volta: ogni scelta diventa un'etichetta qui sotto, e un clic sull'etichetta la toglie. Nessuna = tutte.
+Una categoria principale porta con sé tutte le sue sottocategorie.
+Nelle transazioni suddivise conta solo la parte che sta nella categoria scelta.`,
+  search: `Cerca nel testo della descrizione; maiuscole e minuscole non contano.
+• Più voci separate da virgola: basta che ne contenga una.  «salami, pizza»
+• Un ! davanti esclude.  «!#chiuso» tiene solo i movimenti senza #chiuso
+• Si combinano.  «salami, pizza, !#chiuso»`,
+  attachment: `Solo i movimenti con un file allegato (scontrino, fattura…), oppure solo quelli senza.`,
+  amount: `Confronta l'importo del movimento senza segno: «＞ 100» trova sia le entrate sia le uscite sopra i 100 €.
+Sulle transazioni suddivise conta l'importo intero, non la parte di una categoria.`,
+  groupby: `Riunisce i movimenti in righe con i loro totali; un clic su una riga mostra i movimenti che contiene.
+Ordine delle righe:
+• anno, trimestre, mese, giorno: di calendario
+• categoria, categoria padre, tag: dal totale più grande
+• conto: dal più usato
+• descrizione e chiave #: in alto i più recenti
+«Chiave #» lega movimenti dalle descrizioni diverse grazie a una #parola scritta nella descrizione: un anticipo e i suoi rientri, per esempio.`,
+  chart: `Il grafico sopra la tabella; serve un raggruppamento.
+• Barre: con qualsiasi raggruppamento
+• Linea e area: con anno, trimestre, mese e giorno della settimana
+• Torta: con categoria, categoria padre, tag e tipo
+Con le altre combinazioni il grafico non compare.`,
+  view: `Come si vedono i movimenti dentro i gruppi:
+• chiusi: solo le righe dei gruppi, un clic ne apre una
+• aperti: ogni gruppo con i suoi movimenti già sotto
+• solo la lista: l'elenco dei movimenti senza righe di gruppo; il grafico resta raggruppato`,
+  descMode: `Quali descrizioni finiscono nella stessa riga:
+• Identiche: stesso testo, a parte maiuscole e spazi
+• Anche se una contiene l'altra: «regalo laura» raccoglie anche «rimborso regalo laura», ma non «regalo lucia»
+Per legare descrizioni diverse, come un anticipo e i suoi rientri, c'è il raggruppamento per Chiave #.`,
+  tags: `Tocca i tag richiesti: un movimento passa solo se li ha tutti, non basta uno. Nessuno selezionato = nessun filtro.
+I tag di sistema non compaiono qui.`,
+};
 
 // Modale crea/modifica resoconto: nome, filtri (periodo, conto, categoria, tag, ricerca),
 // raggruppamento e tipo di grafico. reportId=null → nuovo (precompilato da _reportFilters).
@@ -2857,14 +2922,14 @@ async function showReportModal(reportId = null) {
   const initRange = f.range || (f.date_from || f.date_to ? 'custom' : '');
   const bodyHtml = `
     <div class="form-group">
-      <label class="form-label">Nome del resoconto <span style="color:var(--txt3);font-weight:400">(facoltativo — compila per salvare)</span></label>
+      <label class="form-label">Nome del resoconto <span style="color:var(--txt3);font-weight:400">(facoltativo — compila per salvare)</span>${helpDot(_RM_HELP.name)}</label>
       <input type="text" class="form-control" id="rmName" value="${initName.replace(/"/g,'&quot;')}" placeholder="es. Spese famiglia 2026" autocomplete="off">
       ${r ? `<div style="font-size:11px;color:var(--txt3);margin-top:3px">Le modifiche (nome compreso) aggiornano questo filtro.</div>` : ''}
     </div>
     <hr style="border:none;border-top:1px solid var(--border);margin:8px 0 12px">
     <div class="report-modal-grid">
       <div class="form-group">
-        <label class="form-label">Periodo</label>
+        <label class="form-label">Periodo${helpDot(_RM_HELP.range)}</label>
         <select class="form-control" id="rmRange" onchange="rmOnRangeChange(this.value)">
           ${buildRangeOptions(rangePresets, true, initRange)}
         </select>
@@ -2879,13 +2944,13 @@ async function showReportModal(reportId = null) {
         <input type="date" class="form-control" id="rmDateTo" value="${f.date_to||''}">
       </div>
       <div class="form-group" style="grid-column:span 2">
-        <label class="form-label">Conti</label>
+        <label class="form-label">Conti${helpDot(_RM_HELP.accounts)}</label>
         <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:3px" id="rmAccountsSelector">
           ${accounts.filter(a=>!a.is_closed).map(a=>`<span class="tag-chip${(f.account_ids||[]).includes(a.id)?' selected':''}" style="--tc:${a.color||'var(--accent)'}" data-acc-id="${a.id}" onclick="this.classList.toggle('selected')">${a.icon||''} ${a.name}</span>`).join('')}
         </div>
       </div>
       <div class="form-group">
-        <label class="form-label">Tipo</label>
+        <label class="form-label">Tipo${helpDot(_RM_HELP.type)}</label>
         <select class="form-control" id="rmType">
           <option value="">Tutti</option>
           <option value="income"${sel(f.type,'income')}>Entrate</option>
@@ -2894,7 +2959,7 @@ async function showReportModal(reportId = null) {
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">Stato</label>
+        <label class="form-label">Stato${helpDot(_RM_HELP.reconciled)}</label>
         <select class="form-control" id="rmReconciled">
           <option value="">Tutte</option>
           <option value="1"${f.reconciled===1?' selected':''}>Solo conciliate</option>
@@ -2902,7 +2967,7 @@ async function showReportModal(reportId = null) {
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">Categorie <span style="color:var(--txt3);font-weight:400">(nessuna = tutte)</span></label>
+        <label class="form-label">Categorie <span style="color:var(--txt3);font-weight:400">(nessuna = tutte)</span>${helpDot(_RM_HELP.cats)}</label>
         <select class="form-control" id="rmCategory" onchange="rmAddCategory(this)">
           <option value="">+ Aggiungi categoria…</option>
           ${_rmCats.map(c=>
@@ -2911,11 +2976,11 @@ async function showReportModal(reportId = null) {
         <div id="rmCatChips" style="display:flex;flex-wrap:wrap;gap:5px">${initCats.map(_rmCatChipHtml).join('')}</div>
       </div>
       <div class="form-group">
-        <label class="form-label">Descrizione</label>
-        <input type="text" class="form-control" id="rmSearch" value="${(f.search||'').replace(/"/g,'&quot;')}" placeholder="Cerca…">
+        <label class="form-label">Descrizione${helpDot(_RM_HELP.search)}</label>
+        <input type="text" class="form-control" id="rmSearch" value="${(f.search||'').replace(/"/g,'&quot;')}" placeholder="Cerca… es. salami, pizza, !#chiuso">
       </div>
       <div class="form-group">
-        <label class="form-label">Allegato</label>
+        <label class="form-label">Allegato${helpDot(_RM_HELP.attachment)}</label>
         <select class="form-control" id="rmHasAttachment">
           <option value="">Tutti</option>
           <option value="1"${f.has_attachment==='1'?' selected':''}>📎 Con allegato</option>
@@ -2923,7 +2988,7 @@ async function showReportModal(reportId = null) {
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">Importo</label>
+        <label class="form-label">Importo${helpDot(_RM_HELP.amount)}</label>
         <div class="report-amt-row">
           <select class="form-control" id="rmAmtOp">
             <option value="">—</option>
@@ -2936,7 +3001,7 @@ async function showReportModal(reportId = null) {
         </div>
       </div>
       <div class="form-group">
-        <label class="form-label">Raggruppa per</label>
+        <label class="form-label">Raggruppa per${helpDot(_RM_HELP.groupby)}</label>
         <select class="form-control" id="rmGroupby" onchange="rmOnGroupbyChange(this.value)">
           <option value="none">Nessuno (lista)</option>
           <optgroup label="Tempo">
@@ -2958,7 +3023,7 @@ async function showReportModal(reportId = null) {
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">Grafico</label>
+        <label class="form-label">Grafico${helpDot(_RM_HELP.chart)}</label>
         <select class="form-control" id="rmChartType">
           <option value="none">Nessuno</option>
           <option value="bar"${sel(initChartType,'bar')}>Barre</option>
@@ -2969,7 +3034,7 @@ async function showReportModal(reportId = null) {
         </select>
       </div>
       <div class="form-group" id="rmViewGroup" style="${initGroupby === 'none' ? 'display:none' : ''}">
-        <label class="form-label">Movimenti</label>
+        <label class="form-label">Movimenti${helpDot(_RM_HELP.view)}</label>
         <select class="form-control" id="rmView">
           <option value="groups">Nei gruppi, chiusi</option>
           <option value="nested"${sel(f.view,'nested')}>Nei gruppi, aperti</option>
@@ -2977,9 +3042,8 @@ async function showReportModal(reportId = null) {
         </select>
       </div>
       <div class="form-group" id="rmDescGroup" style="${initGroupby === 'description' ? '' : 'display:none'}">
-        <label class="form-label">Descrizioni da unire</label>
-        <select class="form-control" id="rmDescMode"
-                title="Anche se una contiene l'altra: «regalo laura» unisce «rimborso regalo laura», non «regalo lucia». Per legare movimenti dalle descrizioni diverse (un anticipo e i suoi rientri) c'è il raggruppamento per chiave #.">
+        <label class="form-label">Descrizioni da unire${helpDot(_RM_HELP.descMode)}</label>
+        <select class="form-control" id="rmDescMode">
           <option value="same">Identiche</option>
           <option value="contains"${sel(initDescMatch,'contains')}>Anche se una contiene l'altra</option>
         </select>
@@ -2987,7 +3051,7 @@ async function showReportModal(reportId = null) {
     </div>
     ${tags.length ? `
     <div class="form-group" style="margin-top:6px">
-      <label class="form-label">Tag</label>
+      <label class="form-label">Tag${helpDot(_RM_HELP.tags)}</label>
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:3px" id="rmTagsSelector">
         ${tags.filter(t=>!t.is_system).map(t=>`<span class="tag-chip${(f.tag_ids||[]).includes(t.id)?' selected':''}" style="--tc:${t.color}" data-tag-id="${t.id}" onclick="this.classList.toggle('selected')">${t.name}</span>`).join('')}
       </div>
@@ -3098,6 +3162,22 @@ function _reportCatIds(f) {
 // risalva dal modale, e nessuno li legge più.
 function _reportDescMatch(f) {
   return (f?.desc_match === 'contains' || f?.desc_match === 'loans' || f?.desc_words?.length) ? 'contains' : 'same';
+}
+
+// Ricerca sulla descrizione di un resoconto: più voci separate da virgola, e «!» davanti a una
+// voce per escluderla. Un movimento passa se contiene almeno una delle voci da cercare (nessuna
+// = tutti) e nessuna di quelle da escludere: «salami, pizza, !#chiuso» = salami o pizza, ma non
+// i chiusi. Maiuscole indifferenti. Si filtra in runReport e non nel DB, come tag e importo: la
+// ricerca del DB cerca una voce sola, ed è quella che serve alla pagina Transazioni.
+// Restituisce le voci col testo scritto (per il chip in testata): { si: [...], no: [...] }.
+function _reportSearchTerms(s) {
+  const si = [], no = [];
+  (s || '').split(',').forEach(v => {
+    v = v.trim();
+    if (v.startsWith('!')) { v = v.slice(1).trim(); if (v) no.push(v); }
+    else if (v) si.push(v);
+  });
+  return { si, no };
 }
 
 // Chiave di una descrizione per la regola "una contiene l'altra": le sue parole, minuscole,
@@ -3640,18 +3720,22 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     // (con descMatch 'contains' anche quelle che ne contengono un'altra, vedi _descGruppi).
     // Per chiave: un gruppo per chiave #… scritta nella descrizione — è così che un anticipo e i
     // suoi rientri, dalle descrizioni diverse, finiscono sulla stessa riga col netto accanto.
-    // In cima i gruppi col netto più grande in valore: per un prestito, quelli non ancora
-    // pareggiati. «(senza chiave)» sta sempre in fondo: non è una faccenda, è ciò che manca.
+    // In cima i gruppi toccati più di recente: data dell'ultimo movimento e, a pari data, quello
+    // inserito per ultimo (id più alto). Le faccende aperte sono quelle che si muovono, ed è lo
+    // stesso criterio dei suggerimenti di chiave nel modale transazione. «(senza chiave)» sta
+    // sempre in fondo: non è una faccenda, è ciò che manca.
     const perChiave = groupby === 'key';
     const descs = (perChiave ? _chiaveGruppi(txs) : _descGruppi(txs, descMatch)).map(g => {
-      let income = 0, expense = 0;
+      let income = 0, expense = 0, lastDate = '', lastId = 0;
       g.txs.forEach(t => {
         if (t.type==='income')  income  += effectiveAmt(t);
         if (t.type==='expense') expense += effectiveAmt(t);
+        const d = t.date || '';
+        if (d > lastDate || (d === lastDate && t.id > lastId)) { lastDate = d; lastId = t.id; }
       });
-      return { ...g, income, expense, count: g.txs.length };
+      return { ...g, income, expense, count: g.txs.length, lastDate, lastId };
     }).sort((a,b) => (!!a.senza - !!b.senza) ||
-      Math.abs(b.income-b.expense) - Math.abs(a.income-a.expense) || (b.income+b.expense) - (a.income+a.expense));
+      (a.lastDate < b.lastDate ? 1 : a.lastDate > b.lastDate ? -1 : 0) || b.lastId - a.lastId);
     const totI = descs.reduce((s,g)=>s+g.income,0);
     const totE = descs.reduce((s,g)=>s+g.expense,0);
     // Nei movimenti sotto il gruppo la descrizione si ripete solo se dice qualcosa in più del

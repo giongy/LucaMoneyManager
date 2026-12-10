@@ -195,6 +195,12 @@ const esc = s => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+// Simbolo «?» da mettere accanto all'etichetta di un campo: al passaggio del mouse, al focus da
+// tastiera o al tocco mostra la guida in un fumetto (#helpPop, gestito in ui-shell.js). Testo
+// semplice, niente HTML; gli a capo (\n) restano a capo.
+const helpDot = text =>
+  `<span class="help-dot" tabindex="0" role="button" aria-label="Guida" data-help="${esc(text)}">?</span>`;
+
 /* ─── Date helpers ────────────────────────────────────────────────────────── */
 // Formatta una Date come YYYY-MM-DD nel fuso locale (toISOString userebbe UTC e sfaserebbe di 1 giorno)
 const _dateStr  = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -221,14 +227,21 @@ function toast(msg, type='success') {
 // Lega i movimenti di una stessa faccenda — un anticipo e i suoi rientri — ed è ciò su cui
 // raggruppa il resoconto «Per chiave #». Regola unica: la usano il resoconto e i suggerimenti
 // del modale transazione, e devono riconoscere la stessa cosa.
-// Non vale se il «#» è attaccato a una lettera o cifra («n#12»). Conta solo la prima chiave:
-// un movimento sta in un gruppo solo, con due verrebbe sommato due volte.
+// Non vale se il «#» è attaccato a una lettera o cifra («n#12»). Per il raggruppamento conta
+// solo la prima chiave: un movimento sta in un gruppo solo, con due verrebbe sommato due volte.
+// Le altre sono marcatori — «#salami27 #chiuso» — da filtrare nel resoconto («!#chiuso»).
 const DESC_KEY_RE = /(?<![\p{L}\p{N}])#[\p{L}\p{N}_-]+/u;
 
 // La chiave di una descrizione, minuscola e col «#» («#salami27»), o null se non ne ha.
 function descKey(desc) {
   const m = DESC_KEY_RE.exec(desc || '');
   return m ? m[0].toLowerCase() : null;
+}
+
+// Tutte le chiavi di una descrizione, minuscole, senza doppioni, nell'ordine in cui compaiono.
+function descKeys(desc) {
+  return [...new Set([...(desc || '').matchAll(new RegExp(DESC_KEY_RE.source, 'gu'))]
+    .map(m => m[0].toLowerCase()))];
 }
 
 // ── Salute Finanziaria — calcolo score 0-100 ────────────────────────────────

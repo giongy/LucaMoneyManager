@@ -3573,6 +3573,13 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
   const effectiveCatId = t => t.filtered_split_amount != null
     ? (t.filtered_split_category_id || t.category_id || 0)
     : (t.category_id || 0);
+  // «Padre : Figlia», come nella pagina Transazioni: il solo nome della figlia non dice dove sta
+  // («Prestiti e anticipi» di quale ramo?). Una categoria principale resta col suo nome e basta.
+  const effectiveCatLabel = t => {
+    const parentId = catMap?.get(effectiveCatId(t))?.parent_id;
+    const parent   = parentId ? catMap.get(parentId) : null;
+    return parent ? `${parent.name} : ${effectiveCatName(t)}` : effectiveCatName(t);
+  };
 
   // ─── Gruppi apribili ────────────────────────────────────────────────────
   // grp(list) va chiamata una volta per riga di gruppo: dà gli attributi della riga e la freccia,
@@ -3590,6 +3597,10 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
   // 'ieN' = Entrate/Uscite/Netto, 'ie' = Entrate/Uscite, 'tot' = una colonna Totale.
   // hideDesc: la descrizione è già il nome del gruppo (raggruppamento per descrizione identica)
   // e non si ripete. Nei gruppi che uniscono descrizioni diverse si mostra, riga per riga.
+  // Data e descrizione, categoria, conto: tre colonne, perché nella stessa cella la categoria si
+  // leggeva come il seguito della descrizione. ⚠️ Per questo ogni tabella raggruppata ha in testa
+  // le intestazioni Categoria e Conto, e la riga del gruppo e il Totale prendono le prime tre
+  // colonne (colspan="3"): altrimenti gli importi dei movimenti scivolano sotto quella sbagliata.
   const det = (list, i, layout, hideDesc = false) => list.map(t => {
     const a = effectiveAmt(t);
     let cells;
@@ -3602,8 +3613,9 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     }
     const desc = hideDesc ? '' : ` ${esc(t.description||'—')}`;
     return `<tr class="r-detail" data-g="${i}"${open ? '' : ' style="display:none"'} onclick="editTx(${t.id})" title="Apri la transazione">
-      <td><span class="r-det-date">${fmt.date(t.date)}</span>${desc}
-        <span class="r-det-meta">${esc(effectiveCatIcon(t))} ${esc(effectiveCatName(t))} · ${esc(t.account_name||'—')}</span></td>
+      <td><span class="r-det-date">${fmt.date(t.date)}</span>${desc}</td>
+      <td class="r-det-cat">${esc(effectiveCatIcon(t))} ${esc(effectiveCatLabel(t))}</td>
+      <td class="r-det-cat">${esc(t.account_name||'—')}</td>
       <td></td>${cells}</tr>`;
   }).join('');
 
@@ -3622,7 +3634,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td>${fmt.date(t.date)}</td>
         <td class="td-main">${esc(t.description||'—')}${isSplitFiltered ? ` <span style="font-size:10px;opacity:.5" title="Totale transazione: ${fmt.currency(t.amount)}">(tot. ${fmt.currency(t.amount)})</span>` : ''}</td>
         <td class="td-tags">${(t.tags&&t.tags.length)?t.tags.map(tg=>`<span class="tag-inline" style="--tc:${esc(tg.color)}">${esc(tg.name)}</span>`).join(''):''}</td>
-        <td>${esc(effectiveCatIcon(t))} ${esc(effectiveCatName(t))}${isSplitFiltered ? ' <span style="font-size:10px;opacity:.5">(÷)</span>' : ''}</td>
+        <td>${esc(effectiveCatIcon(t))} ${esc(effectiveCatLabel(t))}${isSplitFiltered ? ' <span style="font-size:10px;opacity:.5">(÷)</span>' : ''}</td>
         <td>${esc(t.account_name||'—')}</td>
         <td class="text-right amount-${t.type}">${t.type==='expense'?'-':''}${fmt.currency(dispAmt)}</td>
         <td><span class="badge badge-${t.type}">${t.type==='income'?'Entrata':t.type==='expense'?'Uscita':'Trasf.'}</span></td>
@@ -3655,17 +3667,17 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     const totI = months.reduce((s,m)=>s+byM[m].income,0);
     const totE = months.reduce((s,m)=>s+byM[m].expense,0);
     tableHtml = `<table><thead><tr>
-      <th>Mese</th><th class="text-right">N.</th>
+      <th>Mese</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
       ${months.map(m=>{const g=byM[m],net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}${_fmtMonth(m)}</td><td class="text-right">${g.count}</td>
+        <td colspan="3">${G.caret}${_fmtMonth(m)}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
-        <td>Totale</td><td class="text-right">${txs.length}</td>
+        <td colspan="3">Totale</td><td class="text-right">${txs.length}</td>
         <td class="text-right amount-income">${fmt.currency(totI)}</td>
         <td class="text-right amount-expense">${fmt.currency(totE)}</td>
         <td class="text-right" style="font-weight:700;color:${totI-totE>=0?'var(--income)':'var(--expense)'}">
@@ -3686,10 +3698,10 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     });
     const cats = Object.entries(byC).sort(([,a],[,b])=>Math.abs(b.total)-Math.abs(a.total));
     tableHtml = `<table><thead><tr>
-      <th>Categoria</th><th class="text-right">N.</th><th class="text-right">Totale</th>
+      <th>Categoria</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th><th class="text-right">Totale</th>
       </tr></thead><tbody>
       ${cats.map(([,g])=>{const G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}<span style="color:${esc(g.color)}">${esc(g.icon)}</span> ${esc(g.name)}</td>
+        <td colspan="3">${G.caret}<span style="color:${esc(g.color)}">${esc(g.icon)}</span> ${esc(g.name)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right" style="font-weight:600;color:${g.total>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
@@ -3709,11 +3721,11 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     });
     const accs = Object.entries(byA).sort(([,a],[,b])=>b.count-a.count);
     tableHtml = `<table><thead><tr>
-      <th>Conto</th><th class="text-right">N.</th>
+      <th>Conto</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th><th class="text-right">Netto</th>
       </tr></thead><tbody>
       ${accs.map(([,g])=>{const net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.name)}</td>
+        <td colspan="3">${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.name)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
@@ -3744,17 +3756,17 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     const totI = keys.reduce((s,k)=>s+byK[k].income,0);
     const totE = keys.reduce((s,k)=>s+byK[k].expense,0);
     tableHtml = `<table><thead><tr>
-      <th>${isYear?'Anno':'Trimestre'}</th><th class="text-right">N.</th>
+      <th>${isYear?'Anno':'Trimestre'}</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
       ${keys.map(k=>{const g=byK[k],net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}${k}</td><td class="text-right">${g.count}</td>
+        <td colspan="3">${G.caret}${k}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
-        <td>Totale</td><td class="text-right">${txs.length}</td>
+        <td colspan="3">Totale</td><td class="text-right">${txs.length}</td>
         <td class="text-right amount-income">${fmt.currency(totI)}</td>
         <td class="text-right amount-expense">${fmt.currency(totE)}</td>
         <td class="text-right" style="font-weight:700;color:${totI-totE>=0?'var(--income)':'var(--expense)'}">
@@ -3776,11 +3788,11 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     // Ordina Lun-Dom (Italia)
     const order = [1,2,3,4,5,6,0];
     tableHtml = `<table><thead><tr>
-      <th>Giorno</th><th class="text-right">N.</th>
+      <th>Giorno</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
       ${order.map(i=>{const g=byW[i],net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}${_WEEKDAY_NAMES[i]}</td><td class="text-right">${g.count}</td>
+        <td colspan="3">${G.caret}${_WEEKDAY_NAMES[i]}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
@@ -3808,10 +3820,10 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     const tagsArr = Object.entries(byT).map(([,g])=>g).concat(untagged.count?[untagged]:[])
       .sort((a,b)=>Math.abs(b.total)-Math.abs(a.total));
     tableHtml = `<table><thead><tr>
-      <th>Tag</th><th class="text-right">N.</th><th class="text-right">Totale</th>
+      <th>Tag</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th><th class="text-right">Totale</th>
       </tr></thead><tbody>
       ${tagsArr.map(g=>{const G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.name)}</td>
+        <td colspan="3">${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.name)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right" style="font-weight:600;color:${g.total>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
@@ -3839,10 +3851,10 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     });
     const parents = Object.entries(byP).sort(([,a],[,b])=>Math.abs(b.total)-Math.abs(a.total));
     tableHtml = `<table><thead><tr>
-      <th>Categoria padre</th><th class="text-right">N.</th><th class="text-right">Totale</th>
+      <th>Categoria padre</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th><th class="text-right">Totale</th>
       </tr></thead><tbody>
       ${parents.map(([,g])=>{const G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}<span style="color:${esc(g.color)}">${esc(g.icon)}</span> ${esc(g.name)}</td>
+        <td colspan="3">${G.caret}<span style="color:${esc(g.color)}">${esc(g.icon)}</span> ${esc(g.name)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right" style="font-weight:600;color:${g.total>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
@@ -3863,10 +3875,10 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     });
     const arr = Object.entries(byT).filter(([,g])=>g.count>0);
     tableHtml = `<table><thead><tr>
-      <th>Tipo</th><th class="text-right">N.</th><th class="text-right">Totale</th>
+      <th>Tipo</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th><th class="text-right">Totale</th>
       </tr></thead><tbody>
       ${arr.map(([,g])=>{const G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.label)}</td>
+        <td colspan="3">${G.caret}<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(g.color)};margin-right:6px"></span>${esc(g.label)}</td>
         <td class="text-right">${g.count}</td>
         <td class="text-right" style="font-weight:600;color:${esc(g.color)}">
           ${fmt.currency(g.total)}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
@@ -3886,11 +3898,11 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
       if (t.type==='expense') b.expense += a;
     });
     tableHtml = `<table><thead><tr>
-      <th>Fascia importo</th><th class="text-right">N.</th>
+      <th>Fascia importo</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       </tr></thead><tbody>
       ${buckets.map(b=>{const G=grp(b.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}${esc(b.label)}</td><td class="text-right">${b.count}</td>
+        <td colspan="3">${G.caret}${esc(b.label)}</td><td class="text-right">${b.count}</td>
         <td class="text-right amount-income">${b.income?fmt.currency(b.income):''}</td>
         <td class="text-right amount-expense">${b.expense?fmt.currency(b.expense):''}</td>
         </tr>${det(b.txs,G.i,'ie')}`;}).join('')}
@@ -3924,18 +3936,18 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
     // nome: per chiave sempre (il nome è la sola chiave), per descrizione solo nei gruppi che
     // uniscono descrizioni diverse.
     tableHtml = `<table><thead><tr>
-      <th>${perChiave ? 'Chiave' : 'Descrizione'}</th><th class="text-right">N.</th>
+      <th>${perChiave ? 'Chiave' : 'Descrizione'}</th><th>Categoria</th><th>Conto</th><th class="text-right">N.</th>
       <th class="text-right">Entrate</th><th class="text-right">Uscite</th>
       <th class="text-right">Netto</th></tr></thead><tbody>
       ${descs.map(g=>{const net=g.income-g.expense,G=grp(g.txs);return`<tr ${G.attrs}>
-        <td>${G.caret}${esc(g.name)}${!perChiave && g.descs.size > 1
+        <td colspan="3">${G.caret}${esc(g.name)}${!perChiave && g.descs.size > 1
           ? `<span class="r-det-meta" title="Il gruppo unisce ${g.descs.size} descrizioni diverse: aprilo per vederle">+${g.descs.size - 1} ${g.descs.size === 2 ? 'descrizione' : 'descrizioni'}</span>` : ''}</td><td class="text-right">${g.count}</td>
         <td class="text-right amount-income">${fmt.currency(g.income)}</td>
         <td class="text-right amount-expense">${fmt.currency(g.expense)}</td>
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN',!perChiave && g.descs.size <= 1)}`;}).join('')}
       <tr style="border-top:2px solid var(--border);font-weight:700">
-        <td>Totale</td><td class="text-right">${txs.length}</td>
+        <td colspan="3">Totale</td><td class="text-right">${txs.length}</td>
         <td class="text-right amount-income">${fmt.currency(totI)}</td>
         <td class="text-right amount-expense">${fmt.currency(totE)}</td>
         <td class="text-right" style="font-weight:700;color:${totI-totE>=0?'var(--income)':'var(--expense)'}">

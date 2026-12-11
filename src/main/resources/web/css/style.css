@@ -2057,6 +2057,7 @@ button.te-reset-btn:hover { opacity:1; color:var(--accent); }
 .r-detail > td:first-child { padding-left:26px; }
 .r-det-date { color:var(--txt2); margin-right:6px; font-variant-numeric:tabular-nums; }
 .r-det-meta { color:var(--txt3); margin-left:6px; }
+.r-det-cat { color:var(--txt3); }   /* categoria e conto, nelle colonne accanto alla descrizione */
 
 /* ─── Colori importo ─────────────────────────────────────────────────────── */
 .amount-income   { color:var(--income);  font-weight:600; }

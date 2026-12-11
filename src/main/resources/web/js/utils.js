@@ -240,7 +240,9 @@ function toast(msg, type='success') {
 // ⚠️ Niente \p{Emoji} né \p{Emoji_Component}: comprendono anche «#» e «*», e con «#» fra i
 // caratteri ammessi «#a#b» diventerebbe una chiave sola.
 // La usa anche il modale transazione per la chiave che si sta scrivendo (transactions.js): è
-// per questo che sta in una costante a sé, invece di essere ricopiata.
+// per questo che sta in una costante a sé, invece di essere ricopiata. Sempre da qui passa la ✕
+// che toglie una chiave da tutte le descrizioni (descSenzaChiave): il Java riceve le descrizioni
+// già riscritte, e non riconosce chiavi per conto suo.
 const DESC_KEY_CHARS = String.raw`[\p{L}\p{N}\p{M}_\-\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}‍\u{E0020}-\u{E007F}]`;
 const DESC_KEY_RE = new RegExp(String.raw`(?<![\p{L}\p{N}])#${DESC_KEY_CHARS}+`, 'u');
 
@@ -254,6 +256,22 @@ function descKey(desc) {
 function descKeys(desc) {
   return [...new Set([...(desc || '').matchAll(new RegExp(DESC_KEY_RE.source, 'gu'))]
     .map(m => m[0].toLowerCase()))];
+}
+
+// La descrizione senza la chiave `key` (minuscola, col «#»), tutto il resto com'era: è ciò che
+// scrive la ✕ dei suggerimenti nel modale transazione. Toglie la chiave esatta e non le sue
+// cugine — «#pizza» lascia stare «#pizza-u13» —, in qualsiasi maiuscola, con gli spazi che la
+// separavano dal resto. Se la chiave apriva la descrizione se ne va anche il separatore che la
+// seguiva: «#dentista: otturazioni» → «otturazioni», non «: otturazioni».
+function descSenzaChiave(desc, key) {
+  const SEGNO = '\u0000';
+  const t = (desc || '').replace(new RegExp(DESC_KEY_RE.source, 'gu'),
+    m => m.toLowerCase() === key ? SEGNO : m);
+  if (!t.includes(SEGNO)) return desc;
+  const inTesta = /^\s*\u0000/.test(t);
+  let out = t.replace(/(?:[ \t]*\u0000)+[ \t]*/g, ' ').trim();
+  if (inTesta) out = out.replace(/^[:;,.|\-–—]+\s*/u, '');
+  return out;
 }
 
 // ── Salute Finanziaria — calcolo score 0-100 ────────────────────────────────

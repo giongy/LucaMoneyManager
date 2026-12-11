@@ -472,6 +472,9 @@ public class Bridge extends CefMessageRouterHandlerAdapter {
             case "deleteTransaction"    -> db.deleteTransaction(p.get("id").getAsInt());
             case "getTransactionSplits" -> db.getTransactionSplits(p.get("id").getAsInt());
             case "getKeyedDescriptions" -> db.getKeyedDescriptions();
+            case "getHashDescriptions"  -> db.getHashDescriptions();
+            case "replaceDescriptions"  -> db.replaceDescriptions(
+                p.get("key").getAsString(), p.get("pairs").getAsJsonArray());
             case "updateTransactionReconciled" -> db.updateTransactionReconciled(
                     p.get("id").getAsInt(), p.get("reconciled").getAsBoolean());
             case "getAccountSummary"  -> db.getAccountSummary(p.get("account_id").getAsInt());

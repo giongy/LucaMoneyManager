@@ -1174,7 +1174,9 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
   //    e serve al rientro, che sta in un'altra categoria. Mentre scrivi «#sal» le chip si
   //    restringono alle chiavi che iniziano così. Il clic AGGIUNGE la chiave, in coda a quelle
   //    già scritte: «#regalo_lidia» + #chiuso = «#regalo_lidia #chiuso». La prima resta prima,
-  //    perché è quella su cui raggruppa il resoconto; le altre sono marcatori (#chiuso). ──
+  //    perché è quella su cui raggruppa il resoconto; le altre sono marcatori (#chiuso).
+  //    La ✕ sulla chip toglie la chiave da TUTTE le descrizioni che la contengono, pianificate
+  //    comprese: è la pulizia delle faccende chiuse, che altrimenti restano fra i suggerimenti. ──
   (async () => {
     const wrap = document.getElementById('descSuggestions');
     const desc = document.getElementById('f_desc');
@@ -1195,7 +1197,7 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
         else chiavi.set(k, { key: k, last_date: r.last_date, usage_count: r.usage_count });
       }
     }
-    const tutte = [...chiavi.values()];
+    let tutte = [...chiavi.values()];
 
     // La chiave che si sta scrivendo: il «#…» che finisce dove sta il cursore, anche solo «#».
     // Se è già una chiave usata non è «a metà», è scritta: non restringe e non si sostituisce.
@@ -1235,9 +1237,113 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
       render();
     };
 
+    // ── La ✕: toglie una chiave da tutte le descrizioni ──
+    // Il modale è uno solo, e confirm() lo riuserebbe chiudendo la transazione che si sta
+    // compilando: la conferma prende quindi il posto delle chip, finché non si sceglie.
+    let conferma = null;
+
+    const quante = (n, uno, molti) => `${n} ${n === 1 ? uno : molti}`;
+
+    // Rilegge le descrizioni (anche delle pianificate) e prepara le coppie {da, a}: cosa
+    // diventa ogni descrizione lo decide descSenzaChiave, cioè la regola delle chiavi in
+    // utils.js — il Java riceve il testo già riscritto.
+    const chiediTogli = async key => {
+      let righe;
+      try { righe = await api.getHashDescriptions(); }
+      catch (e) { toast(e.message || 'Lettura non riuscita', 'error'); return; }
+      const coppie = [], dopo = new Map();
+      let movimenti = 0, pianificate = 0, inTesta = 0;
+      for (const r of righe) {
+        if (!descKeys(r.description).includes(key)) continue;
+        const a = descSenzaChiave(r.description, key);
+        coppie.push({ da: r.description, a });
+        movimenti += r.movimenti;
+        pianificate += r.pianificate;
+        // La prima chiave è il gruppo del resoconto «Per chiave #»: se era questa, quei
+        // movimenti cambiano gruppo — passano alla chiave che la seguiva, o a nessuno.
+        if (r.movimenti && descKey(r.description) === key) {
+          inTesta += r.movimenti;
+          const nuova = descKey(a);
+          if (nuova) dopo.set(nuova, (dopo.get(nuova) || 0) + r.movimenti);
+        }
+      }
+      // Già sparita (tolta a mano, o da un'altra finestra): basta toglierla dalle chip.
+      if (!coppie.length) { dimentica(key); return; }
+      conferma = { key, coppie, movimenti, pianificate, inTesta, dopo };
+      render();
+    };
+
+    const dimentica = key => {
+      chiavi.delete(key);
+      tutte = tutte.filter(c => c.key !== key);
+      render();
+    };
+
+    const togli = async () => {
+      const { key, coppie } = conferma;
+      try {
+        const r = await api.replaceDescriptions(key, coppie);
+        conferma = null;
+        dimentica(key);
+        const dove = [r.movimenti && quante(r.movimenti, 'movimento', 'movimenti'),
+                      r.pianificate && quante(r.pianificate, 'pianificata', 'pianificate')]
+          .filter(Boolean).join(' e ');
+        toast(dove ? `${key} tolta da ${dove}` : `${key} non c'era più`);
+        // Le descrizioni sono cambiate anche nella pagina dietro al modale (o nel resoconto).
+        refreshAfterTxChange();
+      } catch (e) {
+        toast(e.message || 'Operazione non riuscita', 'error');
+      }
+    };
+
+    // Il riquadro di conferma, via DOM (textContent): le chiavi vengono da descrizioni scritte
+    // dall'utente. Dice cosa cambia, compreso l'effetto meno visibile: il resoconto.
+    const disegnaConferma = () => {
+      const { key, movimenti, pianificate, inTesta, dopo } = conferma;
+      const box = document.createElement('div');
+      box.className = 'desc-key-confirm';
+      const dove = [movimenti && quante(movimenti, 'movimento', 'movimenti'),
+                    pianificate && quante(pianificate, 'pianificata', 'pianificate')]
+        .filter(Boolean).join(' e ');
+      const domanda = document.createElement('div');
+      domanda.className = 'desc-key-confirm-q';
+      domanda.textContent = `Togliere ${key} da ${dove}?`;
+      const note = [`Il resto della descrizione resta com'è.`];
+      if (inTesta) {
+        const spostati = [...dopo.values()].reduce((s, n) => s + n, 0);
+        note.push(spostati
+          ? `Nel resoconto «Per chiave #» ${spostati === inTesta ? 'passano' : `${spostati} passano`} sotto ${[...dopo.keys()].join(', ')}`
+            + (inTesta > spostati ? `, ${inTesta - spostati} restano senza chiave.` : '.')
+          : `Nel resoconto «Per chiave #» non saranno più un gruppo.`);
+      }
+      note.push('Si annulla dalla Cronologia.');
+      const testo = document.createElement('div');
+      testo.className = 'desc-key-confirm-note';
+      testo.textContent = note.join(' ');
+      const bottoni = document.createElement('div');
+      bottoni.className = 'desc-key-confirm-btns';
+      const si = document.createElement('button');
+      si.type = 'button';
+      si.className = 'btn btn-xs btn-danger';
+      si.textContent = `Togli ${key}`;
+      // Disattivato durante la scrittura contro il doppio clic; se fallisce, il riquadro
+      // resta e il bottone torna cliccabile.
+      si.onclick = async () => { si.disabled = true; await togli(); si.disabled = false; };
+      const no = document.createElement('button');
+      no.type = 'button';
+      no.className = 'btn btn-xs btn-ghost';
+      no.textContent = 'Annulla';
+      no.onclick = () => { conferma = null; render(); };
+      bottoni.append(si, no);
+      box.append(domanda, testo, bottoni);
+      wrap.replaceChildren(box);
+      wrap.style.display = 'flex';
+    };
+
     // La chiave a metà restringe le chip a quelle che iniziano così; le chiavi già scritte non
     // si ripropongono.
     const render = () => {
+      if (conferma) { disegnaConferma(); return; }
       const meta = aMeta(), gia = presenti(meta);
       const pref = meta?.testo.toLowerCase();
       const lista = tutte.filter(c => !gia.has(c.key) && (!pref || c.key.startsWith(pref))).slice(0, 10);
@@ -1247,8 +1353,16 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
       lista.forEach(c => {
         const chip = document.createElement('span');
         chip.className = 'desc-chip';
-        chip.title = `Usata ${c.usage_count} ${c.usage_count === 1 ? 'volta' : 'volte'} · ultima il ${fmt.date(c.last_date)}`;
-        chip.textContent = c.key;
+        chip.title = `Usata ${quante(c.usage_count, 'volta', 'volte')} · ultima il ${fmt.date(c.last_date)}`;
+        const nome = document.createElement('span');
+        nome.className = 'desc-chip-txt';
+        nome.textContent = c.key;
+        const x = document.createElement('span');
+        x.className = 'desc-chip-x';
+        x.textContent = '×';
+        x.title = `Togli ${c.key} da tutte le descrizioni`;
+        x.onclick = e => { e.stopPropagation(); chiediTogli(c.key); };
+        chip.append(nome, x);
         chip.onclick = () => metti(c.key);
         wrap.appendChild(chip);
       });

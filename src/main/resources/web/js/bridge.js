@@ -159,6 +159,10 @@ const api = {
   getTransactions:             f    => callJava('getTransactions',             f || {}),
   getTransactionSplits:        id   => callJava('getTransactionSplits',        {id}),
   getKeyedDescriptions:        ()   => callJava('getKeyedDescriptions'),
+  getHashDescriptions:         ()   => callJava('getHashDescriptions'),
+  // Toglie una chiave # da tutte le descrizioni: pairs = [{da, a}] già calcolate da
+  // descSenzaChiave (utils.js). Le descrizioni non toccano i saldi: niente cache dei conti da buttare.
+  replaceDescriptions:         (key, pairs) => callJava('replaceDescriptions', {key, pairs}),
   addTransaction:              async data  => { api._invalidateAccounts(); return callJava('addTransaction',    data); },
   // Inserisce la transazione E avanza la pianificata in un'unica transazione SQL lato Java:
   // o valgono entrambe o nessuna (niente doppia registrazione se la seconda parte fallisce).

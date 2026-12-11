@@ -2251,6 +2251,73 @@ public class Database {
             """);
     }
 
+    /**
+     * Le descrizioni con «#» di transazioni <b>e pianificate</b>, con quante righe di ciascuna
+     * le portano: la ✕ di un suggerimento ne ricava cosa diventa ogni descrizione togliendo la
+     * chiave ({@code descSenzaChiave} in utils.js) e quanti movimenti tocca. Le pianificate
+     * contano perché ogni registrazione ricopia la loro descrizione: lasciate com'erano,
+     * rimetterebbero in giro la chiave appena tolta. Si filtra solo sul carattere, come in
+     * {@link #getKeyedDescriptions}, e per lo stesso motivo.
+     */
+    public List<Map<String, Object>> getHashDescriptions() throws SQLException {
+        return queryList("""
+            SELECT description, SUM(tx) AS movimenti, SUM(sc) AS pianificate
+            FROM (
+                SELECT TRIM(description) AS description, 1 AS tx, 0 AS sc
+                FROM transactions
+                WHERE description LIKE '%#%'
+                  AND TRIM(description) NOT LIKE '[RAGGRUPPATE %'
+                UNION ALL
+                SELECT TRIM(description), 0, 1
+                FROM scheduled_transactions
+                WHERE description LIKE '%#%'
+            )
+            GROUP BY description
+            """);
+    }
+
+    /**
+     * Toglie una chiave # da tutte le descrizioni: ogni coppia {@code {da, a}} riscrive le
+     * transazioni e le pianificate la cui descrizione, senza spazi ai bordi, è esattamente
+     * {@code da}. Cosa diventa ogni descrizione lo decide utils.js ({@code descSenzaChiave}),
+     * perché la regola delle chiavi sta lì sola: qui c'è solo la scrittura, e {@code chiave}
+     * serve all'annotazione in cronologia.
+     *
+     * <p>Il confronto esatto fa anche da guardia: una descrizione cambiata fra la lettura e
+     * questa scrittura non corrisponde più e resta com'è. È un gesto solo, quindi si annulla
+     * in un colpo dalla Cronologia.</p>
+     */
+    public Map<String, Object> replaceDescriptions(String chiave, JsonArray coppie) throws SQLException {
+        return inTx(() -> {
+            int movimenti = 0, pianificate = 0;
+            for (var el : coppie) {
+                JsonObject o = el.getAsJsonObject();
+                String da = o.get("da").getAsString(), a = o.get("a").getAsString();
+                if (!da.contains("#") || da.equals(a)) continue;
+                execute("""
+                    UPDATE transactions SET description=?
+                    WHERE TRIM(description)=? AND TRIM(description) NOT LIKE '[RAGGRUPPATE %'
+                    """, a, da);
+                // changes() conta le sole righe toccate dall'UPDATE, non quelle che i trigger
+                // del giornale aggiungono a change_log; ed è esatto perché fra le due istruzioni
+                // non può scrivere nessun altro (lockScrittura è già nostro).
+                movimenti += ((Number) queryOne("SELECT changes() AS n").get("n")).intValue();
+                execute("UPDATE scheduled_transactions SET description=? WHERE TRIM(description)=?", a, da);
+                pianificate += ((Number) queryOne("SELECT changes() AS n").get("n")).intValue();
+            }
+            // Niente da riscrivere → niente scrittura: touchSyncMeta da solo basterebbe a far
+            // ricaricare il DB a OneDrive per intero.
+            if (movimenti + pianificate > 0) {
+                touchSyncMeta();
+                logger.log("CHIAVE TOLTA",
+                    "chiave:" + chiave,
+                    "movimenti:" + movimenti,
+                    "pianificate:" + pianificate);
+            }
+            return Map.of("movimenti", movimenti, "pianificate", pianificate);
+        });
+    }
+
     /** Crea una categoria; le sottocategorie ereditano il tipo dal parent. */
     public Map<String, Object> addCategory(JsonObject p) throws SQLException {
         Integer parentId = intVal(p, "parent_id");

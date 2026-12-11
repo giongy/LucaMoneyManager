@@ -2356,6 +2356,33 @@ tr.tx-selected td { background:rgba(124,124,255,.07); }
   background:color-mix(in srgb, var(--accent) 20%, transparent);
   border-color:var(--accent); color:var(--txt);
 }
+/* Il troncamento sta sul testo, non sulla chip: con la ✕ accanto l'ellissi del contenitore
+   taglierebbe la ✕ invece del nome. */
+.desc-chip-txt { overflow:hidden; text-overflow:ellipsis; min-width:0; }
+/* ✕ che toglie la chiave da tutte le descrizioni. Compare col passaggio sulla chip (occupa
+   comunque il suo posto, così le chip non saltano); sul telefono via LAN, dove l'hover non
+   esiste, resta sempre visibile. */
+.desc-chip-x {
+  flex:none; margin:0 -4px 0 4px; padding:0 3px; border-radius:50%;
+  font-size:13px; line-height:1; opacity:0; transition:opacity .15s, background .15s, color .15s;
+}
+.desc-chip:hover .desc-chip-x { opacity:.5; }
+.desc-chip .desc-chip-x:hover {
+  opacity:1; color:var(--expense);
+  background:color-mix(in srgb, var(--expense) 15%, transparent);
+}
+@media (hover:none) { .desc-chip-x { opacity:.5; } }
+/* Conferma della ✕: prende il posto delle chip dentro il modale transazione (un secondo
+   modale chiuderebbe quello in compilazione). */
+.desc-key-confirm {
+  flex:1 1 100%; padding:8px 10px; border-radius:var(--radius-ctl,6px);
+  font-size:var(--fs-sm,11px); color:var(--txt2); line-height:1.5;
+  background:color-mix(in srgb, var(--expense) 7%, transparent);
+  border:1px solid color-mix(in srgb, var(--expense) 30%, transparent);
+}
+.desc-key-confirm-q { color:var(--txt); font-weight:600; overflow-wrap:anywhere; }
+.desc-key-confirm-note { overflow-wrap:anywhere; }
+.desc-key-confirm-btns { display:flex; gap:6px; margin-top:6px; }
 .tag-new-row { display:flex; align-items:center; gap:6px; margin-top:6px; }
 .color-input-sm {
   width:36px; height:30px; padding:2px; border:1px solid var(--border);

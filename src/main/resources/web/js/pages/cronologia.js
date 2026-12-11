@@ -777,6 +777,7 @@ const LOG_ACTION_COLORS = {
   'PIANIFICATA AVANZATA':   '#d2a8ff',
   'PIANIFICATA COMPLETATA': '#8b949e',
   'CONCILIAZIONE':          '#e3b341',
+  'CHIAVE TOLTA':           '#d2a8ff',
   'CONTO AGGIUNTO':         '#3fb950',
   'CONTO MODIFICATO':       '#58a6ff',
   'CONTO ELIMINATO':        '#f85149',

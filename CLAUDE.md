@@ -52,7 +52,7 @@ sopravvive al lavoro che descrive diventa un secondo posto dove cercare la verit
 ```
 JS Frontend (js/pages/*.js, 14 moduli)
     ↓  cefQuery (payload JSON in Base64)      ↑ stessa API anche via HTTP LAN (WebServer)
-Bridge.java (~1130 LOC) — dispatch 142 operazioni (+4 dialog nativi fuori dispatch)
+Bridge.java (~1130 LOC) — dispatch 144 operazioni (+4 dialog nativi fuori dispatch)
     ↓
 Database.java (~7070 LOC) — tutte le query JDBC, schema, transazioni
     ↓            ↘ classi di dominio: Giornale (~1060), Manutenzione (~160)
@@ -1079,6 +1079,26 @@ resoconto e suggerimenti potrebbero riconoscere cose diverse.
   regola sta in `_reportSearchTerms` ([analytics.js](src/main/resources/web/js/pages/analytics.js))
   e si applica in `runReport`, **non nel DB**: la ricerca di `getTransactions` resta a voce
   singola, quella della pagina Transazioni.
+
+**La ✕ su una chip toglie quella chiave da tutte le descrizioni** che la contengono: è la pulizia
+delle faccende chiuse, che altrimenti restano fra i suggerimenti. La conferma prende il posto
+delle chip **dentro** il modale (il modale è uno solo: `confirm()` chiuderebbe la transazione in
+compilazione) e dice cosa cambia, compreso l'effetto meno visibile: nel resoconto quei movimenti
+passano alla chiave che seguiva — `#oktoberfest #chiuso` finisce sotto `#chiuso` — o restano
+senza gruppo. È **un gesto solo** (`CHIAVE TOLTA` in cronologia), quindi si annulla in un colpo.
+
+- ⚠️ **Il testo nuovo lo calcola il JS** (`descSenzaChiave` in utils.js): il Java
+  (`replaceDescriptions`) riceve coppie `{da, a}` di descrizioni intere e le scrive, senza
+  riconoscere chiavi per conto suo — stessa regola di `getKeyedDescriptions`. Il confronto è
+  esatto su `TRIM(description)`, e fa anche da guardia: una descrizione cambiata nel frattempo
+  non corrisponde più e resta com'è.
+- ⚠️ **Tocca anche le pianificate** (`getHashDescriptions` legge le due tabelle): ogni
+  registrazione ricopia la descrizione della pianificata, e lasciata com'era rimetterebbe in giro
+  la chiave appena tolta.
+- Toglie la chiave esatta (`#pizza` lascia stare `#pizza-u13`), in qualsiasi maiuscola, con gli
+  spazi attorno; se apriva la descrizione se ne va anche il separatore che la seguiva
+  (`#dentista: otturazioni` → `otturazioni`). Il resto del testo non si tocca, doppi spazi
+  compresi. Una descrizione fatta della sola chiave resta vuota.
 
 Ha preso il posto di due cose: i suggerimenti di descrizione (`getTopDescriptions`) e la
 modalità «rientri con il loro anticipo» del raggruppamento per descrizione, con le correzioni a

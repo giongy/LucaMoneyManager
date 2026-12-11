@@ -2223,7 +2223,7 @@ function _renderAccBalChart() {
   const labels = monthCols.map(m => m.label);
 
   // Colori per conto (usa color dal DB, altrimenti palette)
-  const palette = ['#58a6ff','#3fb950','#ff7b72','#e3b341','#bc8cff','#79c0ff','#56d364','#ffa657','#f78166','#d2a8ff'];
+  const palette = _CHART_PALETTE;
   const accColor = (a, i) => a.color || palette[i % palette.length];
 
   // Dataset: stacked area per conto
@@ -2878,11 +2878,16 @@ Ordine delle righe:
 • conto: dal più usato
 • descrizione e chiave #: in alto i più recenti
 «Chiave #» lega movimenti dalle descrizioni diverse grazie a una #parola scritta nella descrizione: un anticipo e i suoi rientri, per esempio.`,
-  chart: `Il grafico sopra la tabella; serve un raggruppamento.
-• Barre: con qualsiasi raggruppamento
-• Linea e area: con anno, trimestre, mese e giorno della settimana
-• Torta: con categoria, categoria padre, tag e tipo
-Con le altre combinazioni il grafico non compare.`,
+  chart: `Il grafico sopra la tabella. Il menu propone solo quelli che funzionano col raggruppamento scelto.
+• Barre: entrate e uscite di ogni gruppo, o il totale per categoria, tag e tipo
+• Netto: entrate meno uscite, verde sopra lo zero e rosso sotto; per chiave # dice cosa resta aperto
+• Impilate per categoria: ogni colonna divisa per categoria padre, o per categoria se ce n'è una sola
+• Linea e area: entrate e uscite, periodo per periodo
+• Cumulato: il netto che si somma periodo dopo periodo (senza raggruppamento, giorno per giorno); se il resoconto ha solo uscite, o solo entrate, somma quelle
+• Torta: le quote dei gruppi
+• Cascata: dalle entrate, categoria per categoria, fino al netto
+Torta e impilate mostrano le uscite, o le entrate se di uscite non ce ne sono (la torta per tipo le mostra tutte e tre). Lì e nella cascata le voci più piccole finiscono in «Altre».
+Per chiave #, il gruppo «(senza chiave)» sta nella tabella ma non nel grafico.`,
   view: `Come si vedono i movimenti dentro i gruppi:
 • chiusi: solo le righe dei gruppi, un clic ne apre una
 • aperti: ogni gruppo con i suoi movimenti già sotto
@@ -3024,14 +3029,7 @@ async function showReportModal(reportId = null) {
       </div>
       <div class="form-group">
         <label class="form-label">Grafico${helpDot(_RM_HELP.chart)}</label>
-        <select class="form-control" id="rmChartType">
-          <option value="none">Nessuno</option>
-          <option value="bar"${sel(initChartType,'bar')}>Barre</option>
-          <option value="hbar"${sel(initChartType,'hbar')}>Barre orizzontali</option>
-          <option value="line"${sel(initChartType,'line')}>Linea</option>
-          <option value="area"${sel(initChartType,'area')}>Area</option>
-          <option value="pie"${sel(initChartType,'pie')}>Torta</option>
-        </select>
+        <select class="form-control" id="rmChartType">${_rmChartOptionsHtml(initGroupby, initChartType)}</select>
       </div>
       <div class="form-group" id="rmViewGroup" style="${initGroupby === 'none' ? 'display:none' : ''}">
         <label class="form-label">Movimenti${helpDot(_RM_HELP.view)}</label>
@@ -3287,6 +3285,9 @@ function rmAddCategory(selEl) {
 function rmOnGroupbyChange(groupby) {
   document.getElementById('rmViewGroup').style.display = groupby === 'none' ? 'none' : '';
   document.getElementById('rmDescGroup').style.display = groupby === 'description' ? '' : 'none';
+  // Il menu Grafico propone solo i grafici che col nuovo raggruppamento disegnano qualcosa.
+  const chart = document.getElementById('rmChartType');
+  if (chart) chart.innerHTML = _rmChartOptionsHtml(groupby, chart.value);
 }
 
 // Mostra/nasconde i campi data personalizzati nel modale resoconto quando il range è "custom".
@@ -3309,8 +3310,243 @@ const _AMT_BUCKETS = [
 ];
 const _WEEKDAY_NAMES = ['Domenica','Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato'];
 
+// ─── Grafici del resoconto ──────────────────────────────────────────────────
+
+// Le voci del menu Grafico, nell'ordine in cui compaiono.
+const _REPORT_CHARTS = [
+  ['bar', 'Barre'], ['hbar', 'Barre orizzontali'], ['net', 'Netto'],
+  ['stacked', 'Impilate per categoria'], ['line', 'Linea'], ['area', 'Area'],
+  ['cumul', 'Cumulato'], ['pie', 'Torta'], ['waterfall', 'Cascata'],
+];
+
+// Quali grafici disegnano qualcosa con un raggruppamento. È la fonte unica: decide sia le voci
+// del menu (_rmChartOptionsHtml) sia cosa disegna _reportChartData, che fuori da qui non disegna
+// niente — così il menu non può proporre un grafico che poi non compare.
+// Perché alcuni mancano:
+// • linea, area e cumulato chiedono un ordine fra i gruppi, e ce l'hanno solo i periodi (il
+//   cumulato non sul giorno della settimana, che gira in tondo: non c'è niente da accumulare);
+// • netto e impilate chiedono entrate e uscite separate, che categoria, tag e tipo non tengono;
+//   per fascia d'importo il netto non risponde a nessuna domanda;
+// • la cascata somma i gruppi fino al netto: serve che ogni movimento stia in un gruppo solo
+//   (i tag si sovrappongono) e che i gruppi siano voci di spesa e di entrata, cioè categorie.
+function _reportChartsFor(groupby) {
+  switch (groupby) {
+    case 'none':
+      return ['cumul'];
+    case 'year': case 'quarter': case 'month':
+      return ['bar', 'hbar', 'net', 'stacked', 'line', 'area', 'cumul'];
+    case 'weekday':
+      return ['bar', 'hbar', 'net', 'stacked', 'line', 'area'];
+    case 'category': case 'category_parent':
+      return ['bar', 'hbar', 'pie', 'waterfall'];
+    case 'tag': case 'type': case 'amount_bucket':
+      return ['bar', 'hbar', 'pie'];
+    default:   // conto, descrizione, chiave #
+      return ['bar', 'hbar', 'net', 'pie'];
+  }
+}
+
+// Le <option> del menu Grafico per un raggruppamento. Se il grafico scelto con quel
+// raggruppamento non c'è, si passa al primo disponibile: chi aveva scelto un grafico ne vuole
+// uno, chi aveva «Nessuno» resta lì. Vale anche per un resoconto salvato con una combinazione
+// che prima si poteva scegliere e non disegnava niente (torta per mese, per esempio).
+function _rmChartOptionsHtml(groupby, current) {
+  const ok  = _reportChartsFor(groupby);
+  const val = !current || current === 'none' ? 'none' : ok.includes(current) ? current : ok[0];
+  return `<option value="none">Nessuno</option>` + _REPORT_CHARTS.filter(([v]) => ok.includes(v))
+    .map(([v, l]) => `<option value="${v}"${v === val ? ' selected' : ''}>${l}</option>`).join('');
+}
+
+const _CHART_PALETTE = ['#58a6ff','#3fb950','#ff7b72','#e3b341','#bc8cff','#79c0ff','#56d364','#ffa657','#f78166','#d2a8ff'];
+const _RC_ENTRATE = { bg: 'rgba(63,185,80,.6)',  bd: '#3fb950' };
+const _RC_USCITE  = { bg: 'rgba(248,81,73,.6)',  bd: '#f85149' };
+const _RC_NETTO   = { bg: 'rgba(88,166,255,.6)', bd: '#58a6ff' };
+const _RC_ALTRE   = '#8b949e';
+
+// I colori di una serie di voci, dove ogni voce deve distinguersi (fette di una torta, strati di
+// una colonna impilata): quelli propri se sono tutti validi e diversi fra loro, altrimenti la
+// palette per tutte. Molte categorie restano col colore di default, e voci dello stesso colore
+// non si distinguono; mescolare i due criteri (proprio dove c'è, palette altrove) darebbe colori
+// che sembrano voler dire qualcosa e non lo dicono. Non valido è anche 'var(--…)', il ripiego dei
+// gruppi senza colore: vale nel CSS ma non sul canvas. La voce «Altre» resta sempre grigia.
+function _rcColori(voci) {
+  const propri  = voci.filter(v => !v.altre).map(v => v.color);
+  const usabili = propri.every(c => /^#([0-9a-f]{3}){1,2}$/i.test(c || '')) &&
+                  new Set(propri.map(c => c.toLowerCase())).size === propri.length;
+  let i = 0;
+  return voci.map(v => v.altre ? _RC_ALTRE : usabili ? v.color : _CHART_PALETTE[i++ % _CHART_PALETTE.length]);
+}
+
+// Le prime n voci, più una che raccoglie il resto: oltre una dozzina di fette o di barre il
+// grafico non si legge più. items: [{label, v}] già ordinati; con una sola voce in più non
+// conviene raccoglierla, e resta col suo nome.
+function _rcTopN(items, n, altre = 'Altre') {
+  if (items.length <= n + 1) return items;
+  const resto = items.slice(n).reduce((s, g) => s + g.v, 0);
+  return [...items.slice(0, n), { label: altre, altre: true, v: resto }];
+}
+
+const _rcCent = v => Math.round(v * 100) / 100;
+
+// Il grafico del resoconto, pronto per Chart.js, o null se non c'è niente da disegnare.
+// serie: i gruppi della tabella nel loro ordine, come li prepara renderReportResults:
+//   mode 'ie'  → ogni gruppo ha income ed expense (periodi, conto, fascia, descrizione, chiave)
+//   mode 'tot' → ogni gruppo ha un total con segno (categoria, categoria padre, tag, tipo)
+//   items: [{ label, color, income, expense | total, txs }]
+// ctx: le letture di renderReportResults che tengono conto della quota filtrata degli split
+// (effectiveAmt, effectiveCatId, effectiveCatName) e la mappa delle categorie.
+// Oltre a type/labels/datasets può restituire: stacked, legend:false, title, tooltipLabel.
+function _reportChartData(chartType, groupby, serie, txs, ctx) {
+  if (!_reportChartsFor(groupby).includes(chartType)) return null;
+  const items  = serie.items, labels = items.map(g => g.label);
+  const hasI   = txs.some(t => t.type === 'income');
+  const hasE   = txs.some(t => t.type === 'expense');
+  const ieSets = fill => [
+    { label: 'Entrate', data: items.map(g => g.income),  backgroundColor: _RC_ENTRATE.bg, borderColor: _RC_ENTRATE.bd, borderWidth: 2, fill, borderRadius: 4 },
+    { label: 'Uscite',  data: items.map(g => g.expense), backgroundColor: _RC_USCITE.bg,  borderColor: _RC_USCITE.bd,  borderWidth: 2, fill, borderRadius: 4 },
+  ];
+
+  switch (chartType) {
+    case 'bar': case 'hbar':
+      if (serie.mode === 'ie') return { type: 'bar', labels, datasets: ieSets(false) };
+      return { type: 'bar', labels, datasets: [{ label: 'Totale', data: items.map(g => Math.abs(g.total)),
+        backgroundColor: items.map(g => g.color + '99'), borderRadius: 4 }] };
+
+    case 'line': case 'area':
+      return { type: 'line', labels, datasets: ieSets(chartType === 'area') };
+
+    case 'net': {
+      // Una barra per gruppo, verde sopra lo zero e rossa sotto. Per chiave # dice quanto resta
+      // aperto di ogni faccenda: un anticipo non ancora rientrato è una barra rossa.
+      const nets = items.map(g => _rcCent(g.income - g.expense));
+      return { type: 'bar', labels, legend: false, title: 'Netto: entrate meno uscite',
+        datasets: [{ label: 'Netto', data: nets, borderWidth: 2, borderRadius: 4,
+          backgroundColor: nets.map(v => v >= 0 ? _RC_ENTRATE.bg : _RC_USCITE.bg),
+          borderColor:     nets.map(v => v >= 0 ? _RC_ENTRATE.bd : _RC_USCITE.bd) }] };
+    }
+
+    case 'cumul': {
+      // Il netto, se il resoconto ha entrate e uscite; altrimenti l'unica delle due che c'è, in
+      // positivo: un resoconto di sole spese deve salire, non scendere sotto zero. È la stessa
+      // regola del totale nell'intestazione del resoconto.
+      if (!hasI && !hasE) return null;
+      const quale = hasI && hasE ? 'net' : hasE ? 'expense' : 'income';
+      const val = (inc, exp) => quale === 'net' ? inc - exp : quale === 'expense' ? exp : inc;
+      let passi;   // [{label, v}]: v è il valore del passo, non ancora sommato ai precedenti
+      if (groupby === 'none') {
+        // Senza raggruppamento si va giorno per giorno, compresi i giorni senza movimenti: così
+        // la distanza fra due punti è proporzionale al tempo, e un mese fermo resta piatto.
+        const perGiorno = new Map();
+        txs.forEach(t => {
+          const d = t.date?.slice(0, 10);
+          if (!d) return;
+          const a = ctx.effectiveAmt(t);
+          perGiorno.set(d, (perGiorno.get(d) || 0) +
+            val(t.type === 'income' ? a : 0, t.type === 'expense' ? a : 0));
+        });
+        const giorni = [...perGiorno.keys()].sort();
+        if (!giorni.length) return null;
+        passi = [];
+        const fine = new Date(giorni.at(-1) + 'T00:00:00Z');
+        for (let d = new Date(giorni[0] + 'T00:00:00Z'); d <= fine; d.setUTCDate(d.getUTCDate() + 1)) {
+          const k = d.toISOString().slice(0, 10);
+          passi.push({ label: fmt.date(k), v: perGiorno.get(k) || 0 });
+        }
+      } else {
+        passi = items.map(g => ({ label: g.label, v: val(g.income, g.expense) }));
+      }
+      let somma = 0;
+      const data = passi.map(p => (somma = _rcCent(somma + p.v)));
+      const col  = quale === 'net' ? _RC_NETTO.bd : quale === 'expense' ? _RC_USCITE.bd : _RC_ENTRATE.bd;
+      return { type: 'line', labels: passi.map(p => p.label),
+        datasets: [{ label: quale === 'net' ? 'Netto cumulato' : quale === 'expense' ? 'Uscite cumulate' : 'Entrate cumulate',
+          data, borderColor: col, backgroundColor: col + '33', borderWidth: 2, fill: 'origin', tension: 0,
+          pointRadius: groupby === 'none' ? 0 : 3 }] };
+    }
+
+    case 'stacked': {
+      // Le uscite di ogni periodo divise per categoria padre — le entrate, se il resoconto non
+      // ha uscite. Se tutti i movimenti stanno sotto un padre solo (resoconto filtrato su
+      // quello), dividerle per padre darebbe un colore solo: si scende alle sottocategorie.
+      const tipo = hasE ? 'expense' : hasI ? 'income' : null;
+      if (!tipo) return null;
+      const cat   = t => ctx.catMap?.get(ctx.effectiveCatId(t));
+      const padre = t => { const c = cat(t); return c?.parent_id ? ctx.catMap.get(c.parent_id) : c; };
+      const rilevanti = txs.filter(t => t.type === tipo);
+      const perPadre  = new Set(rilevanti.map(t => padre(t)?.id ?? 0)).size > 1;
+      const voce = t => {
+        const c = perPadre ? padre(t) : cat(t);
+        return c ? { id: c.id, label: `${c.icon || ''} ${c.name}`.trim(), color: c.color }
+                 : { id: 0, label: ctx.effectiveCatName(t), color: null };
+      };
+      // Il totale di ogni voce sull'intero periodo decide quali hanno un colore proprio (le
+      // maggiori) e quali finiscono in «Altre».
+      const voci = new Map();
+      rilevanti.forEach(t => {
+        const v = voce(t);
+        if (!voci.has(v.id)) voci.set(v.id, { ...v, v: 0 });
+        voci.get(v.id).v += ctx.effectiveAmt(t);
+      });
+      const ordinate = [...voci.values()].sort((a, b) => b.v - a.v);
+      const scelte   = _rcTopN(ordinate, 8);
+      const proprie  = new Set(scelte.filter(v => !v.altre).map(v => v.id));
+      const colori   = _rcColori(scelte);
+      const datasets = scelte.map((v, i) => {
+        const appartiene = t => v.altre ? !proprie.has(voce(t).id) : voce(t).id === v.id;
+        return { label: v.label, stack: 'st', borderRadius: 2, backgroundColor: colori[i],
+          data: items.map(g => _rcCent(g.txs.filter(t => t.type === tipo && appartiene(t))
+            .reduce((s, t) => s + ctx.effectiveAmt(t), 0))) };
+      });
+      return { type: 'bar', labels, stacked: true, datasets,
+        title: `${tipo === 'expense' ? 'Uscite' : 'Entrate'} per ${perPadre ? 'categoria padre' : 'categoria'}` };
+    }
+
+    case 'pie': {
+      // Per tipo la torta è proprio il confronto fra entrate, uscite e trasferimenti.
+      if (groupby === 'type') return { type: 'doughnut', labels,
+        datasets: [{ data: items.map(g => g.total), backgroundColor: _rcColori(items), borderWidth: 0 }] };
+      // Altrove una torta mostra una grandezza sola: le uscite — le entrate, se il resoconto non
+      // ne ha. Mettere nello stesso cerchio entrate e spese farebbe delle entrate la fetta più
+      // grande, e le quote delle spese non vorrebbero più dire niente. Le fasce restano nel loro
+      // ordine, che è quello degli importi; gli altri dal più grande, i minori in «Altre».
+      const tot = serie.mode === 'tot';
+      const usc = tot ? items.some(g => g.total < -0.005) : items.some(g => g.expense > 0);
+      let fette = items.map(g => ({ label: g.label, color: g.color,
+        v: tot ? (usc ? -g.total : g.total) : (usc ? g.expense : g.income) })).filter(f => f.v > 0.005);
+      if (groupby !== 'amount_bucket') fette = _rcTopN(fette.sort((a, b) => b.v - a.v), 12);
+      if (!fette.length) return null;
+      return { type: 'doughnut', labels: fette.map(f => f.label), title: usc ? 'Uscite' : 'Entrate',
+        datasets: [{ data: fette.map(f => _rcCent(f.v)), backgroundColor: _rcColori(fette), borderWidth: 0 }] };
+    }
+
+    case 'waterfall': {
+      // Dalle entrate al netto: prima le categorie in attivo, che salgono, poi quelle in
+      // passivo, che scendono, ognuna dal punto in cui l'ha lasciato la precedente; l'ultima
+      // barra è il netto, da zero. Ogni barra è un intervallo [da, a] (barre «fluttuanti»).
+      const su  = _rcTopN(items.filter(g => g.total >  0.005).map(g => ({ label: g.label, v: g.total }))
+        .sort((a, b) => b.v - a.v), 10, 'Altre entrate');
+      const giu = _rcTopN(items.filter(g => g.total < -0.005).map(g => ({ label: g.label, v: g.total }))
+        .sort((a, b) => a.v - b.v), 10, 'Altre uscite');
+      if (!su.length && !giu.length) return null;
+      let livello = 0;
+      const barre = [...su, ...giu].map(g => {
+        const da = livello;
+        livello = _rcCent(livello + g.v);
+        return { label: g.label, range: [da, livello], c: g.v >= 0 ? _RC_ENTRATE : _RC_USCITE };
+      });
+      barre.push({ label: 'Netto', range: [0, livello], c: _RC_NETTO });
+      return { type: 'bar', labels: barre.map(b => b.label), legend: false,
+        // Il valore di una barra è il suo salto, non i due estremi che Chart.js mostrerebbe.
+        tooltipLabel: c => fmt.currency(c.raw[1] - c.raw[0]),
+        datasets: [{ label: 'Cascata', data: barre.map(b => b.range), borderWidth: 2, borderRadius: 4,
+          backgroundColor: barre.map(b => b.c.bg), borderColor: barre.map(b => b.c.bd) }] };
+    }
+  }
+  return null;
+}
+
 // Renderizza i risultati di un resoconto: tabella transazioni + eventuale aggregazione per gruppo
-// (categoria/conto/tag/mese) e grafico (barre/torta/linea) secondo la configurazione.
+// (categoria/conto/tag/mese…) e il grafico scelto, costruito da _reportChartData.
 // view (solo con un raggruppamento): 'groups' = righe dei gruppi, chiuse; 'nested' = righe dei
 // gruppi con i loro movimenti sotto; 'list' = i soli movimenti, col grafico del raggruppamento.
 // In 'groups' e 'nested' un clic sulla riga di un gruppo apre o chiude i suoi movimenti.
@@ -3398,7 +3634,9 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
       </tr></tbody></table>`;
   };
 
-  let tableHtml = '', chartData = null;
+  // Ogni raggruppamento costruisce la tabella e mette in `serie` i suoi gruppi, nell'ordine della
+  // tabella: il grafico lo disegna poi _reportChartData, uno per tutti.
+  let tableHtml = '', serie = { mode: 'ie', items: [] };
   const cc = chartColors();
 
   if (groupby === 'month') {
@@ -3433,13 +3671,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right" style="font-weight:700;color:${totI-totE>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(totI-totE)}</td>
       </tr></tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar'||chartType==='line'||chartType==='area') chartData={
-      type:(chartType==='bar'||chartType==='hbar')?'bar':'line',
-      labels:months.map(_fmtMonth),
-      datasets:[
-        {label:'Entrate',data:months.map(m=>byM[m].income),backgroundColor:'rgba(63,185,80,.6)',borderColor:'#3fb950',borderWidth:2,fill:chartType==='area',borderRadius:4},
-        {label:'Uscite', data:months.map(m=>byM[m].expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,fill:chartType==='area',borderRadius:4},
-      ]};
+    serie = { mode: 'ie', items: months.map(m => ({ ...byM[m], label: _fmtMonth(m) })) };
 
   } else if (groupby === 'category') {
     const byC = {};
@@ -3462,14 +3694,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right" style="font-weight:600;color:${g.total>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
       </tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
-      labels:cats.map(([,g])=>`${g.icon} ${g.name}`),
-      datasets:[{label:'Totale',data:cats.map(([,g])=>Math.abs(g.total)),
-        backgroundColor:cats.map(([,g])=>g.color+'99'),borderRadius:4}]};
-    else if (chartType==='pie') chartData={type:'doughnut',
-      labels:cats.map(([,g])=>`${g.icon} ${g.name}`),
-      datasets:[{data:cats.map(([,g])=>Math.abs(g.total)),
-        backgroundColor:cats.map(([,g])=>g.color),borderWidth:0}]};
+    serie = { mode: 'tot', items: cats.map(([,g]) => ({ ...g, label: `${g.icon} ${g.name}` })) };
 
   } else if (groupby === 'account') {
     const byA = {};
@@ -3495,12 +3720,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       </tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
-      labels:accs.map(([,g])=>g.name),
-      datasets:[
-        {label:'Entrate',data:accs.map(([,g])=>g.income),backgroundColor:'rgba(63,185,80,.6)',borderColor:'#3fb950',borderWidth:2,borderRadius:4},
-        {label:'Uscite', data:accs.map(([,g])=>g.expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,borderRadius:4},
-      ]};
+    serie = { mode: 'ie', items: accs.map(([,g]) => ({ ...g, label: g.name })) };
 
   } else if (groupby === 'year' || groupby === 'quarter') {
     const isYear = groupby === 'year';
@@ -3540,13 +3760,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right" style="font-weight:700;color:${totI-totE>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(totI-totE)}</td>
       </tr></tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar'||chartType==='line'||chartType==='area') chartData={
-      type:(chartType==='bar'||chartType==='hbar')?'bar':'line',
-      labels:keys,
-      datasets:[
-        {label:'Entrate',data:keys.map(k=>byK[k].income),backgroundColor:'rgba(63,185,80,.6)',borderColor:'#3fb950',borderWidth:2,fill:chartType==='area',borderRadius:4},
-        {label:'Uscite', data:keys.map(k=>byK[k].expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,fill:chartType==='area',borderRadius:4},
-      ]};
+    serie = { mode: 'ie', items: keys.map(k => ({ ...byK[k], label: k })) };
 
   } else if (groupby === 'weekday') {
     const byW = Array.from({length:7},()=>({income:0,expense:0,count:0,txs:[]}));
@@ -3572,13 +3786,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right" style="font-weight:600;color:${net>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(net)}</td></tr>${det(g.txs,G.i,'ieN')}`;}).join('')}
       </tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar'||chartType==='line'||chartType==='area') chartData={
-      type:(chartType==='bar'||chartType==='hbar')?'bar':'line',
-      labels:order.map(i=>_WEEKDAY_NAMES[i]),
-      datasets:[
-        {label:'Entrate',data:order.map(i=>byW[i].income),backgroundColor:'rgba(63,185,80,.6)',borderColor:'#3fb950',borderWidth:2,fill:chartType==='area',borderRadius:4},
-        {label:'Uscite', data:order.map(i=>byW[i].expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,fill:chartType==='area',borderRadius:4},
-      ]};
+    serie = { mode: 'ie', items: order.map(i => ({ ...byW[i], label: _WEEKDAY_NAMES[i] })) };
 
   } else if (groupby === 'tag') {
     const byT = {};
@@ -3609,14 +3817,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
           ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
       </tbody></table>
       <p style="font-size:var(--fs-xs,10px);color:var(--txt3);margin-top:6px">Nota: le transazioni con più tag contano una volta per tag.</p>`;
-    if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
-      labels:tagsArr.map(g=>g.name),
-      datasets:[{label:'Totale',data:tagsArr.map(g=>Math.abs(g.total)),
-        backgroundColor:tagsArr.map(g=>g.color+'99'),borderRadius:4}]};
-    else if (chartType==='pie') chartData={type:'doughnut',
-      labels:tagsArr.map(g=>g.name),
-      datasets:[{data:tagsArr.map(g=>Math.abs(g.total)),
-        backgroundColor:tagsArr.map(g=>g.color),borderWidth:0}]};
+    serie = { mode: 'tot', items: tagsArr.map(g => ({ ...g, label: g.name })) };
 
   } else if (groupby === 'category_parent') {
     const byP = {};
@@ -3646,14 +3847,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right" style="font-weight:600;color:${g.total>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(Math.abs(g.total))}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
       </tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
-      labels:parents.map(([,g])=>`${g.icon} ${g.name}`),
-      datasets:[{label:'Totale',data:parents.map(([,g])=>Math.abs(g.total)),
-        backgroundColor:parents.map(([,g])=>g.color+'99'),borderRadius:4}]};
-    else if (chartType==='pie') chartData={type:'doughnut',
-      labels:parents.map(([,g])=>`${g.icon} ${g.name}`),
-      datasets:[{data:parents.map(([,g])=>Math.abs(g.total)),
-        backgroundColor:parents.map(([,g])=>g.color),borderWidth:0}]};
+    serie = { mode: 'tot', items: parents.map(([,g]) => ({ ...g, label: `${g.icon} ${g.name}` })) };
 
   } else if (groupby === 'type') {
     const byT = {income:{label:'Entrate',color:'#3fb950',total:0,count:0,txs:[]},
@@ -3677,14 +3871,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right" style="font-weight:600;color:${esc(g.color)}">
           ${fmt.currency(g.total)}</td></tr>${det(g.txs,G.i,'tot')}`;}).join('')}
       </tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
-      labels:arr.map(([,g])=>g.label),
-      datasets:[{label:'Totale',data:arr.map(([,g])=>g.total),
-        backgroundColor:arr.map(([,g])=>g.color+'99'),borderRadius:4}]};
-    else if (chartType==='pie') chartData={type:'doughnut',
-      labels:arr.map(([,g])=>g.label),
-      datasets:[{data:arr.map(([,g])=>g.total),
-        backgroundColor:arr.map(([,g])=>g.color),borderWidth:0}]};
+    serie = { mode: 'tot', items: arr.map(([,g]) => g) };   // g.label c'è già
 
   } else if (groupby === 'amount_bucket') {
     const buckets = _AMT_BUCKETS.map(b=>({...b,income:0,expense:0,count:0,txs:[]}));
@@ -3708,12 +3895,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right amount-expense">${b.expense?fmt.currency(b.expense):''}</td>
         </tr>${det(b.txs,G.i,'ie')}`;}).join('')}
       </tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
-      labels:buckets.map(b=>b.label),
-      datasets:[
-        {label:'Entrate',data:buckets.map(b=>b.income),backgroundColor:'rgba(63,185,80,.6)',borderColor:'#3fb950',borderWidth:2,borderRadius:4},
-        {label:'Uscite', data:buckets.map(b=>b.expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,borderRadius:4},
-      ]};
+    serie = { mode: 'ie', items: buckets };   // b.label c'è già
 
   } else if (groupby === 'description' || groupby === 'key') {
     // Per descrizione: stessa descrizione = stesso gruppo, senza badare a maiuscole e spazi
@@ -3759,12 +3941,9 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         <td class="text-right" style="font-weight:700;color:${totI-totE>=0?'var(--income)':'var(--expense)'}">
           ${fmt.currency(totI-totE)}</td>
       </tr></tbody></table>`;
-    if (chartType==='bar'||chartType==='hbar') chartData={type:'bar',
-      labels:descs.map(g=>g.name),
-      datasets:[
-        {label:'Entrate',data:descs.map(g=>g.income),backgroundColor:'rgba(63,185,80,.6)',borderColor:'#3fb950',borderWidth:2,borderRadius:4},
-        {label:'Uscite', data:descs.map(g=>g.expense),backgroundColor:'rgba(248,81,73,.6)',borderColor:'#f85149',borderWidth:2,borderRadius:4},
-      ]};
+    // «(senza chiave)» resta nella tabella ma non nel grafico: non è una faccenda, e coi suoi
+    // importi (tutto ciò che non ha chiave) schiaccerebbe a zero le barre di quelle vere.
+    serie = { mode: 'ie', items: descs.filter(g => !g.senza).map(g => ({ ...g, label: g.name })) };
 
   } else {
     tableHtml = listTable();
@@ -3772,6 +3951,9 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
 
   // Vista "solo movimenti": il raggruppamento resta per il grafico, la tabella è la lista estesa.
   if (view === 'list' && groupby !== 'none') tableHtml = listTable();
+
+  const chartData = _reportChartData(chartType, groupby, serie, txs,
+    { effectiveAmt, effectiveCatId, effectiveCatName, catMap });
 
   // ─── Gran totale del resoconto ──────────────────────────────────────────
   // Riepilogo complessivo (entrate/uscite/netto) mostrato sempre nell'header,
@@ -3807,6 +3989,8 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
 
   if (chartData) {
     const isHBar = chartType === 'hbar';
+    const cartesiano = chartData.type !== 'doughnut';
+    const asse = () => ({ stacked: !!chartData.stacked, ticks: { color: cc.tick }, grid: { color: cc.grid } });
     _reportChart = new Chart(document.getElementById('rChart'), {
       type: chartData.type,
       data: { labels: chartData.labels, datasets: chartData.datasets },
@@ -3814,13 +3998,12 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
         responsive: true, maintainAspectRatio: false,
         indexAxis: isHBar ? 'y' : 'x',
         plugins: {
-          legend: { labels: { color: cc.tick } },
-          zoom: (chartData.type!=='doughnut'&&chartData.type!=='pie') ? zoomOpts() : undefined
+          legend: { display: chartData.legend !== false, labels: { color: cc.tick } },
+          title: { display: !!chartData.title, text: chartData.title || '', color: cc.tick },
+          tooltip: chartData.tooltipLabel ? { callbacks: { label: chartData.tooltipLabel } } : {},
+          zoom: cartesiano ? zoomOpts() : undefined
         },
-        scales: (chartData.type!=='doughnut'&&chartData.type!=='pie') ? {
-          x: { ticks:{color:cc.tick}, grid:{color:cc.grid} },
-          y: { ticks:{color:cc.tick}, grid:{color:cc.grid} }
-        } : undefined
+        scales: cartesiano ? { x: asse(), y: asse() } : undefined
       }
     });
   }

@@ -1059,8 +1059,14 @@ n'erano: la prima chiave non cambia mai, perché è quella su cui raggruppa il r
 sul carattere `#` e restituisce le descrizioni intere: se anche il Java estraesse la chiave,
 resoconto e suggerimenti potrebbero riconoscere cose diverse.
 
-- `#` seguito da lettere, cifre, `_` o `-`; non vale se attaccato a una lettera o cifra
-  (`n#12`); maiuscole indifferenti.
+- `#` seguito da lettere, cifre, `_`, `-` ed **emoji**, in qualsiasi punto (`#☑️chiuso`,
+  `#chiuso☑️`, `#prestito_☑️_chiuso`); lo spazio chiude la chiave. Non vale se attaccato a una
+  lettera o cifra (`n#12`); maiuscole indifferenti. I caratteri ammessi stanno in
+  `DESC_KEY_CHARS`, che usa anche il modale transazione per la chiave che si sta scrivendo.
+  ⚠️ Un emoji è spesso più caratteri (selettore di variante, ZWJ, carnagione, indicatori
+  regionali), e ognuno deve stare nell'elenco o la chiave si spezza a metà dell'emoji. E
+  **mai `\p{Emoji}` / `\p{Emoji_Component}`**: comprendono anche `#`, e `#a#b` diventerebbe una
+  chiave sola.
 - **Per il raggruppamento conta solo la prima chiave**: un movimento sta in un gruppo solo, con
   due verrebbe sommato due volte. Le successive sono **marcatori** (`#chiuso`) da filtrare nel
   resoconto. ⚠️ Per questo i suggerimenti raccolgono **tutte** le chiavi (`descKeys`), non solo

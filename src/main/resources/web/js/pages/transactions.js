@@ -1199,7 +1199,8 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
 
     // La chiave che si sta scrivendo: il «#…» che finisce dove sta il cursore, anche solo «#».
     // Se è già una chiave usata non è «a metà», è scritta: non restringe e non si sostituisce.
-    const A_META = /(?<![\p{L}\p{N}])#[\p{L}\p{N}_-]*$/u;
+    // Stessi caratteri della regola delle chiavi (DESC_KEY_CHARS, utils.js), emoji compresi.
+    const A_META = new RegExp(String.raw`(?<![\p{L}\p{N}])#${DESC_KEY_CHARS}*$`, 'u');
     const aMeta = () => {
       const m = A_META.exec(desc.value.slice(0, desc.selectionStart));
       return m && !chiavi.has(m[0].toLowerCase()) ? { testo: m[0], fine: desc.selectionStart } : null;

@@ -223,14 +223,26 @@ function toast(msg, type='success') {
 }
 
 // ── Chiave di una descrizione ───────────────────────────────────────────────
-// «#» seguito da lettere, cifre, «_» o «-», scritto nella descrizione: «#salami27 Francesco».
-// Lega i movimenti di una stessa faccenda — un anticipo e i suoi rientri — ed è ciò su cui
-// raggruppa il resoconto «Per chiave #». Regola unica: la usano il resoconto e i suggerimenti
-// del modale transazione, e devono riconoscere la stessa cosa.
+// «#» seguito da lettere, cifre, «_», «-» ed emoji, scritto nella descrizione: «#salami27
+// Francesco», «#☑️chiuso», «#prestito_☑️_chiuso». L'emoji vale come una lettera, in qualsiasi
+// punto; lo spazio chiude la chiave. Lega i movimenti di una stessa faccenda — un anticipo e i
+// suoi rientri — ed è ciò su cui raggruppa il resoconto «Per chiave #». Regola unica: la usano
+// il resoconto e i suggerimenti del modale transazione, e devono riconoscere la stessa cosa.
 // Non vale se il «#» è attaccato a una lettera o cifra («n#12»). Per il raggruppamento conta
 // solo la prima chiave: un movimento sta in un gruppo solo, con due verrebbe sommato due volte.
 // Le altre sono marcatori — «#salami27 #chiuso» — da filtrare nel resoconto («!#chiuso»).
-const DESC_KEY_RE = /(?<![\p{L}\p{N}])#[\p{L}\p{N}_-]+/u;
+//
+// I caratteri di una chiave. Un emoji spesso non è un carattere solo, e se un suo pezzo mancasse
+// dall'elenco la chiave si spezzerebbe a metà dell'emoji: ☑️ è il simbolo più il selettore di
+// variante (U+FE0F, un segno: \p{M}); 👍🏽 porta il modificatore di carnagione; 👨‍👩‍👧 è unito da
+// ZWJ (U+200D); 🇮🇹 sono due indicatori regionali; 1️⃣ chiude col segno del tasto (U+20E3, \p{M});
+// la bandiera dell'Inghilterra usa i caratteri «tag» (U+E0020–E007F).
+// ⚠️ Niente \p{Emoji} né \p{Emoji_Component}: comprendono anche «#» e «*», e con «#» fra i
+// caratteri ammessi «#a#b» diventerebbe una chiave sola.
+// La usa anche il modale transazione per la chiave che si sta scrivendo (transactions.js): è
+// per questo che sta in una costante a sé, invece di essere ricopiata.
+const DESC_KEY_CHARS = String.raw`[\p{L}\p{N}\p{M}_\-\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}‍\u{E0020}-\u{E007F}]`;
+const DESC_KEY_RE = new RegExp(String.raw`(?<![\p{L}\p{N}])#${DESC_KEY_CHARS}+`, 'u');
 
 // La chiave di una descrizione, minuscola e col «#» («#salami27»), o null se non ne ha.
 function descKey(desc) {

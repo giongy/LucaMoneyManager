@@ -109,7 +109,6 @@ async function renderSidebarReports() {
     <div style="display:flex;align-items:center">
       <a class="nav-sub-item${_currentReportId === r.id ? ' active' : ''}" style="flex:1;min-width:0"
          onclick="openSavedReport(${r.id})" title="${esc(r.name)}">
-        <span style="font-size:11px">📋</span>
         <span class="nav-sub-label">${esc(r.name)}</span>
       </a>
       <button class="btn btn-ghost btn-icon" style="padding:2px 5px;font-size:10px;flex-shrink:0;opacity:.6"

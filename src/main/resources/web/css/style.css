@@ -2061,8 +2061,12 @@ button.te-reset-btn:hover { opacity:1; color:var(--accent); }
 #rResults .r-sub { background:var(--bg2); border:1px solid var(--border); border-collapse:separate;
   border-spacing:0; border-radius:var(--radius-ctl,6px); overflow:hidden; }
 #rResults .r-sub th { padding:5px 10px; font-size:var(--fs-xs,10px); background:transparent; }
-#rResults .r-sub td { padding:4px 10px; font-size:var(--fs-md,12px); }
+#rResults .r-sub td { padding:4px 10px; font-size:var(--fs-md,12px); background:transparent; }
 #rResults .r-sub tbody tr { cursor:pointer; }
+/* ⚠️ `tr:hover td` è un selettore discendente: passando su un movimento il mouse è anche sopra la
+   riga r-detail che lo contiene, quindi quella regola colorava TUTTE le celle della tabella
+   annidata. Qui le celle restano trasparenti e si evidenzia solo la riga sotto il mouse (`>`). */
+#rResults .r-sub tbody tr:hover > td { background:var(--bg3); }
 .r-det-date, .r-det-amt { width:1%; white-space:nowrap; }   /* strette: lo spazio va al testo */
 .r-det-date { color:var(--txt2); }
 .r-det-meta { color:var(--txt3); margin-left:6px; }   /* «+N descrizioni» nella riga del gruppo */

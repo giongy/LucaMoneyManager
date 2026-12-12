@@ -792,6 +792,7 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
 
   const body = `
     ${tx?.portfolio_id ? `<div class="portfolio-link-banner">📈 Collegata a posizione portfolio</div>` : ''}
+    <div class="form-essential">
     <div class="form-row">
       <div class="form-group">
         <label class="form-label">Tipo</label>
@@ -846,6 +847,14 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
         </select>
       </div>
     </div>
+    </div>
+    <!-- Tre blocchi: il primo (tipo, data, importo, categoria, conti) è quello che si compila
+         sempre: sta in una scheda evidenziata e non ha titolo; «Dettagli» e «Tag e proiezioni»
+         sono ciò che si ritocca a piacere, e lo dicono («facoltativo») per non intimorire chi
+         inserisce una spesa al volo. Solo raggruppamento visivo: gli id dei campi e il
+         salvataggio non cambiano. -->
+    <div class="form-section">
+    <div class="form-section-title">Dettagli <em>facoltativo</em></div>
     <div class="form-group">
       <label class="form-label">Descrizione</label>
       <textarea class="form-control" id="f_desc" rows="2" placeholder="Opzionale" data-simboli>${esc(tx?.description||'')}</textarea>
@@ -872,40 +881,8 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
         </div>
       </div>
     </div>
-      <div class="form-group">
-        <label class="form-label">Tag</label>
-        <div class="tag-selector" id="tagSelector">
-          ${tags.filter(t=>!t.is_system).map(t=>`<span class="tag-chip" data-tag-id="${t.id}" style="--tc:${esc(t.color)}">${esc(t.name)}</span>`).join('')}
-          <!-- «Investimenti» si può anche mettere a mano: è una pura etichetta (nessun calcolo
-               la legge) e serve sui movimenti che il portafoglio non conosce, es. quelli rimasti
-               da un titolo eliminato. Gli altri tag di sistema li assegna solo l'app. -->
-          ${tags.filter(t=>t.system_key==='investment').map(t=>`<span class="tag-chip" data-tag-id="${t.id}" style="--tc:${esc(t.color)}" title="Tag di sistema — l'app lo mette da sé ai movimenti del portafoglio, ma puoi assegnarlo anche a mano">${esc(t.name)}</span>`).join('')}
-          ${tags.filter(t=>t.is_system && t.system_key!=='oneoff' && t.system_key!=='investment' && (tx?.tags||[]).some(tt=>Number(tt.id)===t.id)).map(t=>`<span class="tag-chip" data-tag-id="${t.id}" style="--tc:${esc(t.color)}" title="Tag di sistema — puoi solo rimuoverlo">${esc(t.name)} 🔒</span>`).join('')}
-          <span class="tag-chip tag-chip-new" id="tagChipNew">+ nuovo</span>
-        </div>
-      </div>
-      <!-- "Straordinario" ha un controllo suo invece del chip di sistema: serve la spiegazione
-           di cosa comporta, e il chip col lucchetto si poteva solo togliere, non mettere. -->
-      <div class="form-group">
-        <label class="flex-center-8" style="cursor:pointer;font-weight:normal">
-          <input type="checkbox" id="f_oneoff" ${isOneoff ? 'checked' : ''}>
-          <span>🎯 Movimento straordinario</span>
-        </label>
-        <div class="settings-hint" style="margin-top:2px">
-          Un episodio che non si ripeterà (un acquisto una tantum, un rimborso non ricorrente).
-          Resta nei saldi, nel budget e nei report, ma esce dalle <strong>proiezioni</strong>:
-          mediana della spesa variabile, forbice e mese tipico della Previsione Saldo.
-          Vale a qualunque importo — la soglia dei 500 € riguarda solo i suggerimenti automatici.
-        </div>
-        <div class="tag-new-row" id="tagNewRow" style="display:none">
-          <input class="form-control" id="tagNewName" placeholder="Nome tag" style="flex:1">
-          <input type="color" id="tagNewColor" value="#58a6ff" class="color-input-sm">
-          <button class="btn btn-primary btn-icon" id="tagNewConfirm">✓</button>
-          <button class="btn btn-ghost btn-icon" id="tagNewCancel">✕</button>
-        </div>
-      </div>
     ${isEdit ? `
-      <div class="form-group" style="margin-top:4px">
+      <div class="form-group">
         <label class="form-label">Allegato</label>
         <div id="attachDisplay">
           ${tx.attachment_path
@@ -917,7 +894,39 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
             : `<button type="button" class="btn btn-secondary btn-sm" onclick="modalAttachFile()">📎 Aggiungi allegato</button>`
           }
         </div>
-      </div>` : ''}`;
+      </div>` : ''}
+    </div>
+    <div class="form-section">
+    <div class="form-section-title">Tag e proiezioni <em>facoltativo</em></div>
+      <div class="form-group">
+        <label class="form-label">Tag</label>
+        <div class="tag-selector" id="tagSelector">
+          ${tags.filter(t=>!t.is_system).map(t=>`<span class="tag-chip" data-tag-id="${t.id}" style="--tc:${esc(t.color)}">${esc(t.name)}</span>`).join('')}
+          <!-- «Investimenti» si può anche mettere a mano: è una pura etichetta (nessun calcolo
+               la legge) e serve sui movimenti che il portafoglio non conosce, es. quelli rimasti
+               da un titolo eliminato. Gli altri tag di sistema li assegna solo l'app. -->
+          ${tags.filter(t=>t.system_key==='investment').map(t=>`<span class="tag-chip" data-tag-id="${t.id}" style="--tc:${esc(t.color)}" title="Tag di sistema — l'app lo mette da sé ai movimenti del portafoglio, ma puoi assegnarlo anche a mano">${esc(t.name)}</span>`).join('')}
+          ${tags.filter(t=>t.is_system && t.system_key!=='oneoff' && t.system_key!=='investment' && (tx?.tags||[]).some(tt=>Number(tt.id)===t.id)).map(t=>`<span class="tag-chip" data-tag-id="${t.id}" style="--tc:${esc(t.color)}" title="Tag di sistema — puoi solo rimuoverlo">${esc(t.name)} 🔒</span>`).join('')}
+          <span class="tag-chip tag-chip-new" id="tagChipNew">+ nuovo</span>
+        </div>
+        <div class="tag-new-row" id="tagNewRow" style="display:none">
+          <input class="form-control" id="tagNewName" placeholder="Nome tag" style="flex:1">
+          <input type="color" id="tagNewColor" value="#58a6ff" class="color-input-sm">
+          <button class="btn btn-primary btn-icon" id="tagNewConfirm">✓</button>
+          <button class="btn btn-ghost btn-icon" id="tagNewCancel">✕</button>
+        </div>
+      </div>
+      <!-- "Straordinario" ha un controllo suo invece del chip di sistema: serve la spiegazione
+           di cosa comporta, e il chip col lucchetto si poteva solo togliere, non mettere. -->
+      <div class="form-group" style="display:flex;align-items:center">
+        <label class="flex-center-8" style="cursor:pointer;font-weight:normal">
+          <input type="checkbox" id="f_oneoff" ${isOneoff ? 'checked' : ''}>
+          <span>🎯 Movimento straordinario</span>
+        </label>
+        <!-- Il «?» sta fuori dalla label: dentro, un clic sul fumetto spunterebbe la casella. -->
+        ${helpDot('Un episodio che non si ripeterà (un acquisto una tantum, un rimborso non ricorrente). Resta nei saldi, nel budget e nei report, ma esce dalle proiezioni: mediana della spesa variabile, forbice e mese tipico della Previsione Saldo. Vale a qualunque importo — la soglia dei 500 € riguarda solo i suggerimenti automatici.')}
+      </div>
+    </div>`;
 
   // Popola il picker categoria in base al tipo selezionato
   // Aggiorna le voci del cat-picker in base al tipo selezionato (vuoto per i trasferimenti).

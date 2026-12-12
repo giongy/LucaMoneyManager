@@ -105,19 +105,26 @@ async function renderSidebarReports() {
   const el = document.getElementById('sidebarReportsList');
   if (!el) return;
   const reports = await api.getReports();
-  el.innerHTML = reports.map(r => `
-    <div style="display:flex;align-items:center">
-      <a class="nav-sub-item${_currentReportId === r.id ? ' active' : ''}" style="flex:1;min-width:0"
-         onclick="openSavedReport(${r.id})" title="${esc(r.name)}">
+  if (!reports.length) {
+    el.innerHTML = '<div class="nav-sub-empty">Nessun filtro salvato</div>';
+    return;
+  }
+  // Matita e croce sono SVG monocromi (seguono il colore del tema, a differenza di ✏️);
+  // compaiono al passaggio del mouse sulla riga, vedi .nav-rep-act in style.css.
+  const svg = d => `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const icoEdit = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>');
+  const icoDel  = svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
+  el.innerHTML = reports.map(r => {
+    const act = _currentReportId === r.id;
+    return `
+    <div class="nav-rep-row${act ? ' is-active' : ''}">
+      <a class="nav-sub-item${act ? ' active' : ''}" onclick="openSavedReport(${r.id})" title="${esc(r.name)}">
         <span class="nav-sub-label">${esc(r.name)}</span>
       </a>
-      <button class="btn btn-ghost btn-icon" style="padding:2px 5px;font-size:10px;flex-shrink:0;opacity:.6"
-              onmouseenter="this.style.opacity=1" onmouseleave="this.style.opacity=.6"
-              onclick="_closeReportsFlyout();showReportModal(${r.id})" title="Modifica">✏️</button>
-      <button class="btn btn-ghost btn-icon" style="padding:2px 5px;font-size:10px;flex-shrink:0;opacity:.4"
-              onmouseenter="this.style.opacity=1" onmouseleave="this.style.opacity=.4"
-              onclick="deleteReportConfirm(${r.id})">✕</button>
-    </div>`).join('');
+      <button class="nav-rep-act" onclick="_closeReportsFlyout();showReportModal(${r.id})" title="Modifica">${icoEdit}</button>
+      <button class="nav-rep-act nav-rep-del" onclick="deleteReportConfirm(${r.id})" title="Elimina">${icoDel}</button>
+    </div>`;
+  }).join('');
 }
 
 // Apre un filtro salvato: naviga alla pagina Resoconti e ne carica configurazione + header.

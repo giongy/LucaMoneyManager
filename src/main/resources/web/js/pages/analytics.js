@@ -3590,7 +3590,7 @@ function renderReportResults(txs, groupby, chartType, catMap, view = 'groups', d
   const grp = list => {
     const i = groupSeq++;
     if (!list.length) return { i, attrs: '', caret: '' };
-    return { i, attrs: `class="r-group" data-g="${i}" onclick="_reportToggleGroup(${i})" title="Clic per aprire o chiudere i movimenti"`,
+    return { i, attrs: `class="r-group${open ? ' is-open' : ''}" data-g="${i}" onclick="_reportToggleGroup(${i})" title="Clic per aprire o chiudere i movimenti"`,
              caret: `<span class="r-caret">${open ? '▾' : '▸'}</span>` };
   };
   // Movimenti sotto un gruppo: una tabella annidata e rientrata, con le proprie intestazioni
@@ -4030,8 +4030,10 @@ function _reportToggleGroup(i) {
   if (!rows.length) return;
   const show = rows[0].style.display === 'none';
   rows.forEach(r => { r.style.display = show ? '' : 'none'; });
-  const caret = document.querySelector(`#rResults tr.r-group[data-g="${i}"] .r-caret`);
+  const riga  = document.querySelector(`#rResults tr.r-group[data-g="${i}"]`);
+  const caret = riga?.querySelector('.r-caret');
   if (caret) caret.textContent = show ? '▾' : '▸';
+  riga?.classList.toggle('is-open', show);   // la riga del gruppo aperto prende il fondo tinto (style.css)
 }
 
 // Rifà il resoconto aperto restando dov'eri: ogni gruppo torna aperto o chiuso com'era e la

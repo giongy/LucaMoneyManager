@@ -1110,6 +1110,31 @@ tr.tx-colored:hover td { filter:brightness(1.08); }
   box-shadow:0 0 0 2px color-mix(in srgb, var(--expense) 22%, transparent);
 }
 .form-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+/* Sezioni di un modale lungo (transazione): titolo piccolo in accento + filetto che riempie
+   la riga. Il margine alto è corto di proposito: il gruppo che precede ha già 12px sotto,
+   quindi fra una sezione e l'altra restano ~18px senza gonfiare l'altezza del modale. */
+.form-section { margin-top:6px; }
+.form-section-title {
+  display:flex; align-items:center; gap:8px; margin:0 0 8px;
+  font-size:var(--fs-xs,10px); font-weight:700; letter-spacing:.8px; text-transform:uppercase;
+  color:var(--accent);
+}
+.form-section-title::after { content:''; flex:1; height:1px; background:var(--border); }
+/* «facoltativo»: in fondo al filetto (order:1 lo mette dopo il ::after), in tono basso — dice che si può saltare */
+.form-section-title em { order:1; font-style:normal; font-weight:500; letter-spacing:.2px; text-transform:none; color:var(--txt3); }
+/* La parte che si compila sempre: una scheda tinta d'accento (poco, via color-mix) con filetto
+   sottile e un'asticella a sinistra. Niente overflow:hidden — il menù delle categorie esce
+   dalla scheda. Il 12px sotto l'ultimo gruppo lo dà il .form-group stesso. */
+.form-essential {
+  position:relative; padding:14px 14px 2px; margin-bottom:14px;
+  border:1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius:var(--radius,10px);
+  background:color-mix(in srgb, var(--accent) 5%, var(--bg2));
+}
+.form-essential::before {
+  content:''; position:absolute; left:-1px; top:12px; bottom:12px; width:2px; border-radius:0 1px 1px 0;
+  background:var(--accent);
+}
 
 /* ─── Calcolatrice ───────────────────────────────────────────────────────────
    Bottoncino 🧮 agganciato dentro i campi importo (calculator.js) + popup
@@ -2051,17 +2076,27 @@ button.te-reset-btn:hover { opacity:1; color:var(--accent); }
 
 /* Resoconto raggruppato: la riga del gruppo si apre sui suoi movimenti (r-detail), che stanno
    in una tabella annidata e rientrata (r-sub) con le proprie intestazioni.
+   Gerarchia dei fondi: il GRUPPO aperto è la riga tinta (bg3, come un'intestazione), i suoi
+   movimenti stanno sul fondo pulito della scheda (bg2) senza riquadro; una barretta d'accento
+   corre sulla riga del gruppo e sulla fascia sotto, così si vede dove finisce. Prima la fascia
+   era bg3 con dentro un riquadro bg2: due beige e due bordi che si confondevano col gruppo.
    Solo variabili di tema, così regge su tutti e quattro i temi senza override.
    ⚠️ #rResults davanti non è decorativo: serve a battere `tr:hover td` dei temi scuri
-   ([data-theme] tr:hover td), che altrimenti ricolorerebbe l'intera fascia dei movimenti. */
+   ([data-theme] tr:hover td) e lo zebra `:nth-child(even)`, che altrimenti ricolorerebbero
+   l'intera fascia dei movimenti.
+   ⚠️ `.is-open` sulla riga del gruppo lo tengono `grp()` (stato iniziale) e
+   `_reportToggleGroup` (clic): sono i due soli punti che aprono o chiudono un gruppo. */
 .r-group { cursor:pointer; }
 .r-caret { display:inline-block; width:12px; color:var(--txt3); font-size:10px; }
+#rResults tr.r-group.is-open > td { background:var(--bg3); }
+#rResults tr.r-group.is-open > td:first-child,
+#rResults .r-detail > td { box-shadow:inset 2px 0 0 var(--accent); }
 #rResults .r-detail > td,
-#rResults .r-detail:hover > td { background:var(--bg3); padding:4px 10px 10px 28px; }
-#rResults .r-sub { background:var(--bg2); border:1px solid var(--border); border-collapse:separate;
-  border-spacing:0; border-radius:var(--radius-ctl,6px); overflow:hidden; }
-#rResults .r-sub th { padding:5px 10px; font-size:var(--fs-xs,10px); background:transparent; }
-#rResults .r-sub td { padding:4px 10px; font-size:var(--fs-md,12px); background:transparent; }
+#rResults .r-detail:hover > td { background:var(--bg2); padding:2px 12px 12px 28px; }
+#rResults .r-sub { background:transparent; border:0; border-collapse:collapse; }
+#rResults .r-sub th { padding:6px 10px; font-size:var(--fs-xs,10px); color:var(--txt3); background:transparent;
+  border-bottom:1px solid var(--border); }
+#rResults .r-sub td { padding:5px 10px; font-size:var(--fs-md,12px); background:transparent; }
 #rResults .r-sub tbody tr { cursor:pointer; }
 /* ⚠️ `tr:hover td` è un selettore discendente: passando su un movimento il mouse è anche sopra la
    riga r-detail che lo contiene, quindi quella regola colorava TUTTE le celle della tabella
@@ -2780,7 +2815,51 @@ tr.tx-selected td { background:rgba(124,124,255,.07); }
 }
 /* Dentro il popover gli item non hanno il rientro da sotto-menù */
 .nav-sub-flyout .nav-sub-item { padding-left:12px; border-radius:5px; }
-.nav-sub-flyout .nav-sub-new  { padding-left:12px; }
+.nav-sub-flyout .nav-sub-new  { padding-left:8px; border-top:0; margin-top:0; padding-top:6px; }
+
+/* Intestazione, righe e separatore del popover «Filtri».
+   Solo variabili di tema (+ color-mix sull'accento), così regge su tutti e quattro i temi.
+   ⚠️ L'evidenziazione sta sulla RIGA (.nav-rep-row) e non sul link: deve coprire anche i due
+   pulsanti, altrimenti restano fuori dalla fascia colorata. Per questo l'hover del link,
+   che i temi colorano con `.nav-sub-item:hover`, qui è azzerato. */
+.nav-sub-head { display:none; }
+.nav-sub-sep  { display:none; }
+.nav-sub-flyout .nav-sub-head {
+  display:block; padding:6px 12px 5px; margin-bottom:2px;
+  font-size:var(--fs-xs,10px); font-weight:700; letter-spacing:.7px; text-transform:uppercase;
+  color:var(--txt3);
+}
+.nav-sub-flyout .nav-sub-sep { display:block; height:1px; background:var(--border); margin:5px 6px 4px; }
+.nav-sub-empty { padding:8px 12px; font-size:var(--fs-md,12px); color:var(--txt3); font-style:italic; }
+.nav-rep-row { position:relative; display:flex; align-items:center; gap:1px; border-radius:5px; transition:background .12s; }
+.nav-sub-flyout .nav-rep-row:hover { background:var(--bg3); }
+.nav-sub-flyout .nav-rep-row .nav-sub-item,
+.nav-sub-flyout .nav-rep-row .nav-sub-item:hover { flex:1; min-width:0; background:transparent; border-left-color:transparent; }
+.nav-sub-flyout .nav-rep-row:hover .nav-sub-item { color:var(--txt); }
+/* Filtro aperto: fascia tenue d'accento + barretta a sinistra */
+.nav-sub-flyout .nav-rep-row.is-active { background:color-mix(in srgb, var(--accent) 11%, transparent); }
+.nav-rep-row.is-active::before {
+  content:''; position:absolute; left:0; top:6px; bottom:6px; width:3px; border-radius:2px; background:var(--accent);
+}
+.nav-rep-row.is-active .nav-sub-label { font-weight:600; }
+/* Modifica/elimina: appaiono sulla riga sotto il mouse (o col focus); su touch restano visibili */
+.nav-rep-act {
+  flex-shrink:0; display:inline-flex; align-items:center; justify-content:center;
+  width:22px; height:22px; padding:0; border:0; border-radius:5px; background:transparent;
+  color:var(--txt2); cursor:pointer; opacity:0; transition:opacity .12s, background .12s, color .12s;
+}
+.nav-rep-row:hover .nav-rep-act, .nav-rep-row:focus-within .nav-rep-act { opacity:.75; }
+.nav-rep-row .nav-rep-act:hover { opacity:1; background:var(--bg4); color:var(--txt); }
+.nav-rep-row .nav-rep-del:hover { color:var(--expense); }
+.nav-rep-row:last-child { margin-right:2px; }
+@media (hover:none) { .nav-rep-act { opacity:.6; } }
+/* «Nuovo filtro»: il ＋ in un tondino d'accento */
+.nav-new-plus {
+  display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px;
+  border-radius:50%; font-size:12px; line-height:1; flex-shrink:0;
+  background:color-mix(in srgb, var(--accent) 16%, transparent); color:var(--accent);
+}
+.nav-sub-flyout .nav-sub-new:hover { background:color-mix(in srgb, var(--accent) 10%, transparent); }
 
 /* ─── Analytics table ────────────────────────────────────────────────────── */
 .analytics-table { width:100%; border-collapse:collapse; font-size:var(--fs-md,12px); white-space:nowrap; }

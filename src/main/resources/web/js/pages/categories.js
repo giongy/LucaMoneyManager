@@ -3,7 +3,7 @@
    Pagina Categorie (estratta da app.js, stadio 5c del refactor)
 ═══════════════════════════════════════════════════════════════════════════ */
 
-// _iconPickerBuild è definito in app.js (riga ~112): risolto lazy a runtime.
+// _iconPickerBuild è definito in utils.js (sezione «Simboli»): risolto lazy a runtime.
 
 // Filtro attivo nella pagina: uno per volta, come le barre di Portafoglio e Storico.
 // Sono facce diverse dello stesso elenco, non condizioni da combinare: una sottocategoria

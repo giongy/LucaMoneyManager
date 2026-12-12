@@ -1120,6 +1120,10 @@ e sparisce al primo salvataggio dal modale; `desc_match: 'loans'` vale come `'co
   il fumetto è uno solo per tutta l'app, gestito in `ui-shell.js` (mouse, focus e tocco). Il testo
   descrive il comportamento **vero**: cambiando quello, va cambiata la guida (per i resoconti
   sta tutta in `_RM_HELP`, in `analytics.js`)
+- **Simboli nei campi di testo:** l'attributo `data-simboli` su un campo di un modale gli dà il
+  pulsante 😊 (inserisce un simbolo dove sta il cursore). La lista è **una sola**, `EMOJI_GROUPS`
+  in [utils.js](src/main/resources/web/js/utils.js), la stessa dell'icona delle categorie: un
+  simbolo si aggiunge lì, con le parole di ricerca, e compare in tutti e due
 - **Commenti sezione** con separatori Unicode `── ──`
 - **SQL:** text blocks Java (`"""..."""`)
 - Non aggiungere feature extra o refactoring non richiesti

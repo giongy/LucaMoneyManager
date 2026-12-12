@@ -848,7 +848,7 @@ function showTxModal(tx, categories, accounts, defaultType = 'expense', tags = [
     </div>
     <div class="form-group">
       <label class="form-label">Descrizione</label>
-      <textarea class="form-control" id="f_desc" rows="2" placeholder="Opzionale">${esc(tx?.description||'')}</textarea>
+      <textarea class="form-control" id="f_desc" rows="2" placeholder="Opzionale" data-simboli>${esc(tx?.description||'')}</textarea>
       <div class="desc-suggestions" id="descSuggestions" style="display:none"></div>
     </div>
     <div class="form-row">

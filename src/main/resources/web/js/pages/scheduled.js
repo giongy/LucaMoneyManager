@@ -914,7 +914,7 @@ function showScheduledModal(sched, accounts, categories, tags = []) {
     </div>
     <div class="form-group">
       <label class="form-label">Descrizione</label>
-      <input class="form-control" id="sc_desc" placeholder="Opzionale" value="${esc(sched?.description||'')}">
+      <input class="form-control" id="sc_desc" placeholder="Opzionale" data-simboli value="${esc(sched?.description||'')}">
     </div>
     <div class="form-row">
       <div class="form-group" id="sc_catGroup">

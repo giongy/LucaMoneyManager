@@ -596,127 +596,244 @@ function toastWithAction(msg, actionLabel, actionCb, duration = 5000) {
   return { dismiss: () => { done = true; t.remove(); } };
 }
 
-/* ─── Emoji picker (estratto da app.js, stadio 9 del refactor) ─────────── */
-const EMOJI_LIST = [
-  // Cibo & Ristoranti
-  {e:'🍕',k:'pizza cibo ristorante'},{e:'🍔',k:'hamburger fast food burger'},
-  {e:'🍜',k:'pasta noodle cibo ristorante'},{e:'🍣',k:'sushi pesce ristorante'},
-  {e:'🥗',k:'insalata verdura pranzo'},{e:'🥩',k:'carne bistecca grill'},
-  {e:'🍱',k:'pranzo box bento cibo'},{e:'🥐',k:'croissant colazione bar'},
-  {e:'☕',k:'caffe bar colazione'},{e:'🍺',k:'birra bar locale'},
-  {e:'🍷',k:'vino ristorante cena'},{e:'🍸',k:'cocktail aperitivo bar'},
-  {e:'🍰',k:'torta dolci pasticceria'},{e:'🍦',k:'gelato dolci'},
-  {e:'🍿',k:'popcorn cinema snack'},{e:'🥤',k:'bibita drink takeaway'},
-  {e:'🧃',k:'succo bevanda'},{e:'🫖',k:'te infuso bevanda'},
-  {e:'🥪',k:'panino sandwich pranzo'},{e:'🍞',k:'pane forno bakery'},
-  // Supermercato & Spesa
-  {e:'🛒',k:'spesa supermercato alimentari'},{e:'🧺',k:'spesa acquisti'},
-  {e:'🥛',k:'latte spesa alimenti'},{e:'🥚',k:'uova spesa alimenti'},
-  {e:'🧀',k:'formaggio spesa alimenti'},{e:'🫙',k:'conserve dispensa'},
-  // Trasporti
-  {e:'🚗',k:'auto macchina trasporto'},{e:'⛽',k:'benzina carburante auto'},
-  {e:'🚌',k:'bus autobus trasporto pubblico'},{e:'🚇',k:'metro metropolitana'},
-  {e:'🚂',k:'treno ferrovia'},{e:'✈️',k:'aereo volo viaggio'},
-  {e:'🚕',k:'taxi uber trasporto'},{e:'🛵',k:'scooter moto'},
-  {e:'🚲',k:'bici bicicletta'},{e:'🛳️',k:'nave traghetto'},
-  {e:'🅿️',k:'parcheggio sosta'},
-  // Casa & Abitazione
-  {e:'🏠',k:'casa affitto mutuo abitazione'},{e:'🔧',k:'manutenzione riparazioni'},
-  {e:'💡',k:'elettricita luce bolletta'},{e:'💧',k:'acqua bolletta idrico'},
-  {e:'🔥',k:'gas riscaldamento bolletta'},{e:'🔌',k:'elettricita energia'},
-  {e:'🛋️',k:'arredamento mobili casa'},{e:'🪴',k:'piante giardino'},
-  {e:'🧹',k:'pulizie casa domestico'},{e:'🪣',k:'pulizie casa'},
-  {e:'🔑',k:'affitto casa chiavi'},{e:'🏗️',k:'ristrutturazione lavori'},
-  {e:'📦',k:'trasloco spedizione pacco'},
-  // Salute & Benessere
-  {e:'💊',k:'medicine farmacia salute'},{e:'🏥',k:'ospedale medico visita'},
-  {e:'🩺',k:'medico visita salute'},{e:'🦷',k:'dentista odontoiatra'},
-  {e:'👁️',k:'oculista vista occhi'},{e:'💪',k:'palestra fitness sport'},
-  {e:'🧘',k:'yoga meditazione benessere'},{e:'💆',k:'massaggio benessere spa'},
-  {e:'🧴',k:'cosmetici igiene cura'},{e:'🧼',k:'igiene personale'},
-  // Abbigliamento & Shopping
-  {e:'👗',k:'vestiti abbigliamento shopping'},{e:'👔',k:'camicia vestiti lavoro'},
-  {e:'👟',k:'scarpe sneaker abbigliamento'},{e:'👜',k:'borsa accessori'},
-  {e:'💄',k:'trucco cosmetici bellezza'},{e:'🛍️',k:'shopping acquisti'},
-  {e:'👒',k:'cappello accessori'},{e:'🧥',k:'giacca cappotto'},
-  {e:'👓',k:'occhiali accessori'},{e:'⌚',k:'orologio accessori'},
-  // Intrattenimento
-  {e:'🎬',k:'cinema film intrattenimento'},{e:'🎵',k:'musica concerto spotify'},
-  {e:'🎮',k:'videogiochi gaming intrattenimento'},{e:'📺',k:'tv streaming netflix'},
-  {e:'🎭',k:'teatro spettacolo'},{e:'🎨',k:'arte hobby'},
-  {e:'📚',k:'libri lettura cultura'},{e:'🎲',k:'giochi hobby'},
-  {e:'🎤',k:'karaoke musica concerto'},{e:'🎸',k:'musica strumento hobby'},
-  {e:'🎰',k:'gioco azzardo scommesse'},{e:'🎳',k:'bowling svago'},
-  // Finanza & Banca
-  {e:'💰',k:'soldi risparmio finanza'},{e:'💳',k:'carta credito banca pagamento'},
-  {e:'💵',k:'contanti soldi'},{e:'🏦',k:'banca istituto finanziario'},
-  {e:'📈',k:'investimenti borsa azioni'},{e:'📉',k:'perdita spese'},
-  {e:'💹',k:'investimenti finanza'},{e:'💸',k:'spese uscite soldi'},
-  {e:'🤑',k:'guadagno entrate soldi'},{e:'🪙',k:'moneta risparmio'},
-  {e:'🏧',k:'bancomat prelievo'},
-  // Lavoro & Professione
-  {e:'💼',k:'lavoro ufficio professione'},{e:'🖥️',k:'computer lavoro tech'},
-  {e:'📱',k:'telefono cellulare abbonamento'},{e:'📊',k:'report lavoro'},
-  {e:'📋',k:'documenti burocrazia'},{e:'🖊️',k:'scrittura ufficio'},
-  {e:'🏢',k:'ufficio azienda lavoro'},{e:'📞',k:'telefono comunicazione'},
-  {e:'💻',k:'laptop lavoro freelance'},{e:'🖨️',k:'stampa ufficio'},
-  {e:'✉️',k:'posta spedizione busta'},
-  // Famiglia & Persone
-  {e:'👶',k:'bambino figlio neonato'},{e:'🧒',k:'figlio bambino scuola'},
-  {e:'👨‍👩‍👧‍👦',k:'famiglia'},{e:'❤️',k:'amore regalo donazione'},
-  {e:'🎁',k:'regalo dono compleanno'},{e:'🎂',k:'compleanno festa'},
-  {e:'🎓',k:'istruzione universita diploma'},{e:'🏫',k:'scuola istruzione'},
-  {e:'🧸',k:'giocattoli bambini'},{e:'🍼',k:'bebé neonato'},
-  // Viaggi & Vacanze
-  {e:'🌍',k:'viaggio estero vacanza'},{e:'🏖️',k:'vacanza mare spiaggia'},
-  {e:'⛺',k:'camping vacanza'},{e:'🏔️',k:'montagna escursione'},
-  {e:'🗺️',k:'viaggio tour'},{e:'🎒',k:'zaino vacanza'},
-  {e:'🏨',k:'hotel albergo soggiorno'},{e:'🗼',k:'turismo viaggio'},
-  {e:'🌴',k:'vacanza tropici'},{e:'🎡',k:'parco divertimenti'},
-  // Sport & Fitness
-  {e:'⚽',k:'calcio sport'},{e:'🏀',k:'basket sport'},
-  {e:'🎾',k:'tennis sport'},{e:'🏊',k:'nuoto piscina sport'},
-  {e:'🚴',k:'ciclismo bici sport'},{e:'🏋️',k:'palestra pesi fitness'},
-  {e:'⛷️',k:'sci montagna sport invernale'},{e:'🧗',k:'arrampicata sport'},
-  {e:'🏄',k:'surf mare sport'},{e:'⛳',k:'golf sport'},
-  {e:'🎿',k:'sci sport invernale'},{e:'🥊',k:'boxe sport'},
-  // Animali
-  {e:'🐶',k:'cane animale domestico'},{e:'🐱',k:'gatto animale domestico'},
-  {e:'🐟',k:'pesce acquario animale'},{e:'🐰',k:'coniglio animale'},
-  {e:'🐾',k:'veterinario animale cura'},
-  // Istruzione
-  {e:'✏️',k:'matita scuola istruzione'},{e:'📝',k:'appunti studio'},
-  {e:'🔬',k:'scienza laboratorio corso'},{e:'🧮',k:'matematica calcolo'},
-  // Generici / Varie
-  {e:'📁',k:'cartella generale'},{e:'⭐',k:'preferito speciale'},
-  {e:'🔔',k:'abbonamento notifica'},{e:'🌱',k:'ambiente ecologia'},
-  {e:'♻️',k:'riciclaggio ambiente'},{e:'🌞',k:'energia solare'},
-  {e:'🎪',k:'eventi fiera'},{e:'🏛️',k:'comune burocrazia tasse'},
-  {e:'⚖️',k:'legale avvocato tasse'},{e:'🧾',k:'ricevuta scontrino tasse'},
-  {e:'📮',k:'posta corrispondenza'},{e:'🖼️',k:'arte quadri arredamento'},
-  {e:'🕯️',k:'decorazione casa'},{e:'🧰',k:'attrezzi bricolage'},
-  {e:'🪟',k:'finestre casa'},{e:'🚿',k:'bagno idraulico'},
-  {e:'📷',k:'foto fotografia hobby'},{e:'🎥',k:'video riprese hobby'},
-  {e:'🕹️',k:'gaming videogiochi hobby'},{e:'🧩',k:'hobby passatempo'},
-  {e:'🌐',k:'internet web abbonamento'},{e:'☁️',k:'cloud storage servizi'},
-  {e:'🔐',k:'sicurezza assicurazione'},
-  // ── Persone (per categorie intestate a familiari: figli, coppia, ecc.) ──
-  {e:'🧑',k:'persona adulto generico'},{e:'👨',k:'uomo padre papa persona'},
-  {e:'👩',k:'donna madre mamma persona'},{e:'👦',k:'figlio bambino ragazzo persona'},
-  {e:'👧',k:'figlia bambina ragazza persona'},{e:'🧔',k:'uomo barba persona'},
-  {e:'👴',k:'nonno anziano persona'},{e:'👵',k:'nonna anziana persona'},
-  {e:'🧑‍🤝‍🧑',k:'coppia insieme persone'},
-  // ── Voci aggiuntive basate sulle categorie ──
-  {e:'🤝',k:'prestito anticipo accordo finanziamento'},{e:'📃',k:'contratto documento prestito'},
-  {e:'💶',k:'euro soldi denaro stipendio'},{e:'🛡️',k:'assicurazione polizza protezione bollo'},
-  {e:'🎟️',k:'buono pasto ticket voucher'},{e:'🗑️',k:'rifiuti spazzatura tari immondizia'},
-  {e:'🏘️',k:'condominio palazzo quartiere case spese condominiali'},{e:'🛣️',k:'autostrada pedaggio telepass strada'},
-  {e:'💇',k:'parrucchiere capelli taglio'},{e:'💈',k:'barbiere capelli'},
-  {e:'💉',k:'vaccino iniezione siringa salute'},{e:'🩹',k:'cerotto medicazione cura salute'},
-  {e:'🪁',k:'centro estivo attivita bambini gioco'},{e:'🤸',k:'ginnastica attivita extrascolastica sport bambini'},
+/* ─── Simboli: icone delle categorie e pulsante 😊 dei campi di testo ───── */
+// ⚠️ Fonte unica: la stessa lista serve l'icona delle categorie (_iconPickerBuild) e il
+// pulsante 😊 dei campi di testo liberi (data-simboli, più sotto). Un simbolo aggiunto qui
+// compare in tutti e due; un secondo elenco finirebbe per divergere.
+// k: parole di ricerca, in minuscolo. Gli accenti non contano: la ricerca li toglie sia da qui
+// sia da ciò che si scrive, quindi «caffè» trova «caffe».
+// ⚠️ Un simbolo in un gruppo solo: cercando, la stessa voce comparirebbe due volte.
+const EMOJI_GROUPS = [
+  { id:'cibo', nome:'Cibo e ristoranti', voci:[
+    {e:'🍕',k:'pizza cibo ristorante'},{e:'🍔',k:'hamburger fast food burger'},
+    {e:'🍜',k:'pasta noodle cibo ristorante'},{e:'🍣',k:'sushi pesce ristorante'},
+    {e:'🥗',k:'insalata verdura pranzo'},{e:'🥩',k:'carne bistecca grill'},
+    {e:'🍱',k:'pranzo box bento cibo'},{e:'🥐',k:'croissant colazione bar'},
+    {e:'☕',k:'caffe bar colazione'},{e:'🍺',k:'birra bar locale'},
+    {e:'🍷',k:'vino ristorante cena'},{e:'🍸',k:'cocktail aperitivo bar'},
+    {e:'🍰',k:'torta dolci pasticceria'},{e:'🍦',k:'gelato dolci'},
+    {e:'🍿',k:'popcorn cinema snack'},{e:'🥤',k:'bibita drink takeaway'},
+    {e:'🧃',k:'succo bevanda'},{e:'🫖',k:'te infuso bevanda'},
+    {e:'🥪',k:'panino sandwich pranzo'},{e:'🍞',k:'pane forno bakery'},
+    {e:'🍝',k:'spaghetti pasta primo'},{e:'🍽️',k:'ristorante piatto cena pranzo'},
+    {e:'🥖',k:'baguette pane forno'},{e:'🍗',k:'pollo carne rosticceria'},
+    {e:'🍤',k:'gamberi pesce frittura'},{e:'🥡',k:'asporto takeaway cinese'},
+    {e:'🍫',k:'cioccolato dolci'},{e:'🍪',k:'biscotti dolci'},
+  ]},
+  { id:'spesa', nome:'Spesa', voci:[
+    {e:'🛒',k:'spesa supermercato alimentari'},{e:'🧺',k:'spesa acquisti'},
+    {e:'🥛',k:'latte spesa alimenti'},{e:'🥚',k:'uova spesa alimenti'},
+    {e:'🧀',k:'formaggio spesa alimenti'},{e:'🫙',k:'conserve dispensa'},
+    {e:'🍎',k:'mela frutta fruttivendolo'},{e:'🍌',k:'banana frutta'},
+    {e:'🥦',k:'verdura broccoli ortofrutta'},{e:'🥕',k:'carota verdura ortofrutta'},
+  ]},
+  { id:'trasporti', nome:'Trasporti', voci:[
+    {e:'🚗',k:'auto macchina trasporto'},{e:'⛽',k:'benzina carburante auto'},
+    {e:'🚌',k:'bus autobus trasporto pubblico'},{e:'🚇',k:'metro metropolitana'},
+    {e:'🚂',k:'treno ferrovia'},{e:'✈️',k:'aereo volo viaggio'},
+    {e:'🚕',k:'taxi uber trasporto'},{e:'🛵',k:'scooter moto'},
+    {e:'🚲',k:'bici bicicletta'},{e:'🛳️',k:'nave traghetto'},
+    {e:'🅿️',k:'parcheggio sosta'},
+    {e:'🚙',k:'suv auto macchina'},{e:'🏍️',k:'moto motocicletta'},
+    {e:'🛴',k:'monopattino'},{e:'🚐',k:'furgone pulmino'},
+    {e:'🚚',k:'camion consegna corriere trasporto'},{e:'🔋',k:'batteria ricarica auto elettrica'},
+    {e:'🛞',k:'gomme pneumatici ruota gommista'},{e:'🚨',k:'multa polizia sirena'},
+    {e:'🪪',k:'patente carta identita documento'},
+    {e:'🚄',k:'treno alta velocita frecciarossa italo'},{e:'🏎️',k:'auto da corsa formula 1 sportiva'},
+  ]},
+  { id:'casa', nome:'Casa', voci:[
+    {e:'🏠',k:'casa affitto mutuo abitazione'},{e:'🔧',k:'manutenzione riparazioni'},
+    {e:'💡',k:'elettricita luce bolletta'},{e:'💧',k:'acqua bolletta idrico'},
+    {e:'🔥',k:'gas riscaldamento bolletta'},{e:'🔌',k:'elettricita energia'},
+    {e:'🛋️',k:'arredamento mobili casa'},{e:'🪴',k:'piante giardino'},
+    {e:'🧹',k:'pulizie casa domestico'},{e:'🪣',k:'pulizie casa'},
+    {e:'🔑',k:'affitto casa chiavi'},{e:'🏗️',k:'ristrutturazione lavori'},
+    {e:'📦',k:'trasloco spedizione pacco'},
+    {e:'🏡',k:'casa giardino villa'},{e:'🛏️',k:'letto camera materasso'},
+    {e:'🪑',k:'sedia mobili arredamento'},{e:'🚪',k:'porta infissi'},
+    {e:'🛁',k:'vasca bagno'},{e:'🌡️',k:'termometro temperatura caldaia riscaldamento'},
+    {e:'🔩',k:'bullone vite ferramenta'},{e:'🪚',k:'sega falegname legno bricolage fai da te'},
+    {e:'🧱',k:'mattoni muratura edilizia lavori'},
+  ]},
+  { id:'salute', nome:'Salute e benessere', voci:[
+    {e:'💊',k:'medicine farmacia salute'},{e:'🏥',k:'ospedale medico visita'},
+    {e:'🩺',k:'medico visita salute'},{e:'🦷',k:'dentista odontoiatra'},
+    {e:'👁️',k:'oculista vista occhi'},{e:'💪',k:'palestra fitness sport'},
+    {e:'🧘',k:'yoga meditazione benessere'},{e:'💆',k:'massaggio benessere spa'},
+    {e:'🧴',k:'cosmetici igiene cura'},{e:'🧼',k:'igiene personale'},
+    {e:'🧪',k:'analisi esami sangue laboratorio'},{e:'🩻',k:'radiografia esami lastra'},
+    {e:'🧠',k:'psicologo mente terapia'},{e:'🦴',k:'ortopedico ossa fisioterapia'},
+    {e:'🤒',k:'malato febbre malattia'},
+  ]},
+  { id:'abbigliamento', nome:'Abbigliamento e shopping', voci:[
+    {e:'👗',k:'vestiti abbigliamento shopping'},{e:'👔',k:'camicia vestiti lavoro'},
+    {e:'👟',k:'scarpe sneaker abbigliamento'},{e:'👜',k:'borsa accessori'},
+    {e:'💄',k:'trucco cosmetici bellezza'},{e:'🛍️',k:'shopping acquisti'},
+    {e:'👒',k:'cappello accessori'},{e:'🧥',k:'giacca cappotto'},
+    {e:'👓',k:'occhiali accessori'},{e:'⌚',k:'orologio accessori'},
+  ]},
+  { id:'svago', nome:'Intrattenimento', voci:[
+    {e:'🎬',k:'cinema film intrattenimento'},{e:'🎵',k:'musica concerto spotify'},
+    {e:'🎮',k:'videogiochi gaming intrattenimento'},{e:'📺',k:'tv streaming netflix'},
+    {e:'🎭',k:'teatro spettacolo'},{e:'🎨',k:'arte hobby'},
+    {e:'📚',k:'libri lettura cultura'},{e:'🎲',k:'giochi hobby'},
+    {e:'🎤',k:'karaoke musica concerto'},{e:'🎸',k:'musica strumento hobby'},
+    {e:'🎰',k:'gioco azzardo scommesse'},{e:'🎳',k:'bowling svago'},
+    {e:'🎧',k:'cuffie audio musica podcast'},
+    {e:'🎹',k:'pianoforte tastiera musica lezioni strumento'},{e:'🎫',k:'biglietto ingresso evento concerto'},
+    {e:'🔮',k:'sfera magia oroscopo previsione futuro'},
+  ]},
+  { id:'finanza', nome:'Finanza e banca', voci:[
+    {e:'💰',k:'soldi risparmio finanza'},{e:'💳',k:'carta credito banca pagamento'},
+    {e:'💵',k:'contanti soldi'},{e:'🏦',k:'banca istituto finanziario'},
+    {e:'📈',k:'investimenti borsa azioni'},{e:'📉',k:'perdita spese'},
+    {e:'💹',k:'investimenti finanza'},{e:'💸',k:'spese uscite soldi'},
+    {e:'🤑',k:'guadagno entrate soldi'},{e:'🪙',k:'moneta risparmio'},
+    {e:'🏧',k:'bancomat prelievo'},
+    {e:'💲',k:'dollaro valuta'},{e:'💷',k:'sterlina valuta'},
+    {e:'📑',k:'fatture documenti estratto conto'},
+  ]},
+  { id:'lavoro', nome:'Lavoro', voci:[
+    {e:'💼',k:'lavoro ufficio professione'},{e:'🖥️',k:'computer lavoro tech'},
+    {e:'📱',k:'telefono cellulare abbonamento'},{e:'📊',k:'report lavoro'},
+    {e:'📋',k:'documenti burocrazia'},{e:'🖊️',k:'scrittura ufficio'},
+    {e:'🏢',k:'ufficio azienda lavoro'},{e:'📞',k:'telefono comunicazione'},
+    {e:'💻',k:'laptop lavoro freelance'},{e:'🖨️',k:'stampa ufficio'},
+    {e:'✉️',k:'posta spedizione busta'},
+    {e:'🗃️',k:'archivio schedario documenti pratiche'},
+  ]},
+  { id:'famiglia', nome:'Famiglia', voci:[
+    {e:'👶',k:'bambino figlio neonato'},{e:'🧒',k:'figlio bambino scuola'},
+    {e:'👨‍👩‍👧‍👦',k:'famiglia'},{e:'❤️',k:'amore regalo donazione'},
+    {e:'🎁',k:'regalo dono compleanno'},{e:'🎂',k:'compleanno festa'},
+    {e:'🎓',k:'istruzione universita diploma'},{e:'🏫',k:'scuola istruzione'},
+    {e:'🧸',k:'giocattoli bambini'},{e:'🍼',k:'bebé neonato'},
+  ]},
+  { id:'viaggi', nome:'Viaggi e vacanze', voci:[
+    {e:'🌍',k:'viaggio estero vacanza'},{e:'🏖️',k:'vacanza mare spiaggia'},
+    {e:'⛺',k:'camping vacanza'},{e:'🏔️',k:'montagna escursione'},
+    {e:'🗺️',k:'viaggio tour'},{e:'🎒',k:'zaino vacanza scuola'},
+    {e:'🏨',k:'hotel albergo soggiorno'},{e:'🗼',k:'turismo viaggio'},
+    {e:'🌴',k:'vacanza tropici'},{e:'🎡',k:'parco divertimenti'},
+    {e:'🧳',k:'valigia bagaglio viaggio'},{e:'🛂',k:'passaporto dogana viaggio'},
+    {e:'🧭',k:'bussola orientamento escursione viaggio'},{e:'⛵',k:'barca vela nautica mare'},
+    {e:'🎢',k:'montagne russe luna park gardaland divertimenti'},{e:'🏕️',k:'campeggio camping natura vacanza'},
+  ]},
+  { id:'sport', nome:'Sport', voci:[
+    {e:'⚽',k:'calcio sport'},{e:'🏀',k:'basket sport'},
+    {e:'🎾',k:'tennis sport'},{e:'🏊',k:'nuoto piscina sport'},
+    {e:'🚴',k:'ciclismo bici sport'},{e:'🏋️',k:'palestra pesi fitness'},
+    {e:'⛷️',k:'sci montagna sport invernale'},{e:'🧗',k:'arrampicata sport'},
+    {e:'🏄',k:'surf mare sport'},{e:'⛳',k:'golf sport'},
+    {e:'🎿',k:'sci sport invernale'},{e:'🥊',k:'boxe sport'},
+    {e:'🏐',k:'pallavolo volley sport'},{e:'🏃',k:'corsa running sport'},
+  ]},
+  { id:'animali', nome:'Animali', voci:[
+    {e:'🐶',k:'cane animale domestico'},{e:'🐱',k:'gatto animale domestico'},
+    {e:'🐟',k:'pesce acquario animale'},{e:'🐰',k:'coniglio animale'},
+    {e:'🐾',k:'veterinario animale cura'},
+    {e:'🐴',k:'cavallo equitazione animale'},{e:'🐦',k:'uccello pappagallo animale'},
+  ]},
+  { id:'istruzione', nome:'Istruzione', voci:[
+    {e:'✏️',k:'matita scuola istruzione'},{e:'📝',k:'appunti studio'},
+    {e:'🔬',k:'scienza laboratorio corso'},{e:'🧮',k:'matematica calcolo'},
+    {e:'📖',k:'libro scolastico studio lettura'},
+  ]},
+  { id:'varie', nome:'Varie', voci:[
+    {e:'📁',k:'cartella generale'},{e:'⭐',k:'preferito speciale stella'},
+    {e:'🔔',k:'abbonamento notifica'},{e:'🌱',k:'ambiente ecologia'},
+    {e:'♻️',k:'riciclaggio ambiente'},{e:'🌞',k:'energia solare'},
+    {e:'🎪',k:'eventi fiera'},{e:'🏛️',k:'comune burocrazia tasse'},
+    {e:'⚖️',k:'legale avvocato tasse'},{e:'🧾',k:'ricevuta scontrino tasse'},
+    {e:'📮',k:'posta corrispondenza'},{e:'🖼️',k:'arte quadri arredamento'},
+    {e:'🕯️',k:'decorazione casa candela'},{e:'🧰',k:'attrezzi bricolage'},
+    {e:'🪟',k:'finestre casa'},{e:'🚿',k:'bagno idraulico'},
+    {e:'📷',k:'foto fotografia hobby'},{e:'🎥',k:'video riprese hobby'},
+    {e:'🕹️',k:'gaming videogiochi hobby'},{e:'🧩',k:'hobby passatempo'},
+    {e:'🌐',k:'internet web abbonamento'},{e:'☁️',k:'cloud storage servizi'},
+    {e:'🔐',k:'sicurezza assicurazione'},
+    {e:'⚙️',k:'ingranaggio meccanica ricambi impostazioni'},{e:'📜',k:'pergamena documento certificato storico'},
+  ]},
+  // Per categorie intestate a familiari: figli, coppia, ecc.
+  { id:'persone', nome:'Persone', voci:[
+    {e:'🧑',k:'persona adulto generico'},{e:'👨',k:'uomo padre papa persona'},
+    {e:'👩',k:'donna madre mamma persona'},{e:'👦',k:'figlio bambino ragazzo persona'},
+    {e:'👧',k:'figlia bambina ragazza persona'},{e:'🧔',k:'uomo barba persona'},
+    {e:'👴',k:'nonno anziano persona'},{e:'👵',k:'nonna anziana persona'},
+    {e:'🧑‍🤝‍🧑',k:'coppia insieme persone'},
+  ]},
+  // Voci nate dalle categorie vere dell'app.
+  { id:'categorie', nome:'Altre voci', voci:[
+    {e:'🤝',k:'prestito anticipo accordo finanziamento'},{e:'📃',k:'contratto documento prestito'},
+    {e:'💶',k:'euro soldi denaro stipendio'},{e:'🛡️',k:'assicurazione polizza protezione bollo'},
+    {e:'🎟️',k:'buono pasto ticket voucher biglietto'},{e:'🗑️',k:'rifiuti spazzatura tari immondizia'},
+    {e:'🏘️',k:'condominio palazzo quartiere case spese condominiali'},{e:'🛣️',k:'autostrada pedaggio telepass strada'},
+    {e:'💇',k:'parrucchiere capelli taglio'},{e:'💈',k:'barbiere capelli'},
+    {e:'💉',k:'vaccino iniezione siringa salute'},{e:'🩹',k:'cerotto medicazione cura salute'},
+    {e:'🪁',k:'centro estivo attivita bambini gioco'},{e:'🤸',k:'ginnastica attivita extrascolastica sport bambini'},
+  ]},
+  // Pensati per le descrizioni: stati di una faccenda (#☑️chiuso), promemoria, colori.
+  { id:'segni', nome:'Segni e stati', voci:[
+    {e:'✅',k:'fatto ok chiuso completato spunta'},{e:'☑️',k:'spunta chiuso fatto casella'},
+    {e:'✔️',k:'spunta ok fatto'},{e:'❌',k:'no annullato errore croce'},
+    {e:'⏳',k:'attesa in corso sospeso clessidra aperto'},{e:'⌛',k:'scaduto tempo clessidra'},
+    {e:'⏰',k:'sveglia scadenza promemoria'},{e:'📅',k:'data calendario scadenza'},
+    {e:'🗓️',k:'calendario pianificato agenda'},{e:'⚠️',k:'attenzione avviso'},
+    {e:'❗',k:'importante urgente esclamativo'},{e:'❓',k:'domanda dubbio da verificare'},
+    {e:'📌',k:'puntina fissato importante'},{e:'📍',k:'luogo posizione segnaposto'},
+    {e:'🔁',k:'ripeti ricorrente periodico'},{e:'🔄',k:'aggiorna rinnovo'},
+    {e:'↩️',k:'rimborso reso ritorno'},{e:'➡️',k:'freccia destra verso'},
+    {e:'⬅️',k:'freccia sinistra indietro rientro'},{e:'⬆️',k:'freccia su aumento'},
+    {e:'⬇️',k:'freccia giu diminuzione'},{e:'🔒',k:'lucchetto bloccato chiuso'},
+    {e:'🔓',k:'lucchetto aperto sbloccato'},{e:'🏷️',k:'etichetta prezzo saldi sconto'},
+    {e:'🔖',k:'segnalibro'},{e:'💬',k:'nota commento messaggio'},
+    {e:'📎',k:'allegato graffetta'},{e:'🔗',k:'collegamento link legato'},
+    {e:'➕',k:'piu aggiungi'},{e:'➖',k:'meno togli'},
+    {e:'🚫',k:'vietato no bloccato'},{e:'💯',k:'cento perfetto'},
+    {e:'🆕',k:'nuovo'},{e:'🆗',k:'ok'},
+    {e:'🔴',k:'rosso cerchio pallino colore'},{e:'🟠',k:'arancione cerchio pallino colore'},
+    {e:'🟡',k:'giallo cerchio pallino colore'},{e:'🟢',k:'verde cerchio pallino colore'},
+    {e:'🔵',k:'blu cerchio pallino colore'},{e:'🟣',k:'viola cerchio pallino colore'},
+    {e:'🟤',k:'marrone cerchio pallino colore'},{e:'⚫',k:'nero cerchio pallino colore'},
+    {e:'⚪',k:'bianco cerchio pallino colore'},{e:'🟥',k:'rosso quadrato colore'},
+    {e:'🟧',k:'arancione quadrato colore'},{e:'🟨',k:'giallo quadrato colore'},
+    {e:'🟩',k:'verde quadrato colore'},{e:'🟦',k:'blu quadrato colore'},
+    {e:'🟪',k:'viola quadrato colore'},
+  ]},
+  { id:'feste', nome:'Feste e ricorrenze', voci:[
+    {e:'🎄',k:'natale albero'},{e:'🎅',k:'babbo natale regali'},
+    {e:'❄️',k:'neve inverno fiocco'},{e:'⛄',k:'pupazzo neve inverno'},
+    {e:'🎆',k:'capodanno fuochi artificio'},{e:'🥂',k:'brindisi capodanno festa'},
+    {e:'🍾',k:'spumante champagne festa'},{e:'🎉',k:'festa evento party'},
+    {e:'🎊',k:'festa coriandoli carnevale'},{e:'🎈',k:'palloncino festa compleanno'},
+    {e:'🎃',k:'halloween zucca'},{e:'🐣',k:'pasqua pulcino'},
+    {e:'🕊️',k:'colomba pasqua pace'},{e:'💐',k:'fiori mazzo festa mamma'},
+    {e:'🌹',k:'rosa san valentino fiori'},{e:'💝',k:'regalo amore san valentino'},
+    {e:'💍',k:'anello matrimonio fidanzamento'},{e:'💒',k:'matrimonio nozze'},
+    {e:'⛪',k:'chiesa battesimo comunione cresima'},{e:'🎗️',k:'nastro beneficenza ricordo'},
+  ]},
 ];
+const EMOJI_LIST = EMOJI_GROUPS.flatMap(g => g.voci);
 
-// ── Icon picker: costruisce l'anteprima + pannello, gestisce apertura, ricerca e selezione ──
+// Toglie gli accenti e porta in minuscolo: «Caffè» → «caffe».
+const _senzaAccenti = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+
+// Griglia dei simboli: a lista intera per gruppi, ognuno col suo nome; mentre si cerca, le sole
+// voci trovate, di fila. I pulsanti portano il simbolo in data-e: il clic lo legge chi monta la
+// griglia (un solo ascoltatore sul contenitore, non un onclick per pulsante).
+// gruppi: l'ordine in cui mostrarli, di default quello dell'elenco.
+function _emojiGridHtml(q, gruppi = EMOJI_GROUPS) {
+  const btn = v => `<button type="button" class="icon-btn" data-e="${v.e}" title="${esc(v.k)}">${v.e}</button>`;
+  const ql = _senzaAccenti(q || '');
+  if (ql) {
+    const trovate = gruppi.flatMap(g => g.voci).filter(v => _senzaAccenti(v.k).includes(ql));
+    return trovate.length ? trovate.map(btn).join('')
+      : `<div class="icon-grid-empty">Nessun simbolo per «${esc(q.trim())}»</div>`;
+  }
+  return gruppi.map(g => `<div class="icon-grid-group">${esc(g.nome)}</div>${g.voci.map(btn).join('')}`).join('');
+}
+
+// ── Icona della categoria: anteprima + pannello, apertura, ricerca e selezione ──
 // Monta il selettore di emoji nel container, con anteprima e pannello di ricerca.
 function _iconPickerBuild(containerId, currentEmoji) {
   const wrap = document.getElementById(containerId);
@@ -731,6 +848,10 @@ function _iconPickerBuild(containerId, currentEmoji) {
              placeholder="Cerca icona…" oninput="_iconPickerSearch('${containerId}',this.value)">
       <div id="${containerId}_grid" class="icon-grid"></div>
     </div>`;
+  document.getElementById(containerId + '_grid').addEventListener('click', e => {
+    const b = e.target.closest('[data-e]');
+    if (b) _iconPickerSelect(containerId, b.dataset.e);
+  });
   _iconPickerSearch(containerId, '');
 }
 
@@ -742,15 +863,10 @@ function _iconPickerToggle(cid) {
   if (open) panel.querySelector('input').focus();
 }
 
-// Filtra le emoji per parola chiave e (ri)disegna la griglia (max 150 risultati).
+// Filtra le emoji per parola chiave e (ri)disegna la griglia. Niente tetto al numero di voci:
+// quello di prima (150) lasciava fuori, a lista intera, tutte quelle in fondo all'elenco.
 function _iconPickerSearch(cid, q) {
-  const ql = q.toLowerCase().trim();
-  const list = ql ? EMOJI_LIST.filter(e => e.k.includes(ql)) : EMOJI_LIST;
-  document.getElementById(cid + '_grid').innerHTML =
-    list.slice(0, 150).map(e =>
-      `<button type="button" class="icon-btn" title="${e.k}"
-               onclick="_iconPickerSelect('${cid}','${e.e}')">${e.e}</button>`
-    ).join('');
+  document.getElementById(cid + '_grid').innerHTML = _emojiGridHtml(q);
 }
 
 // Applica l'emoji scelta (campo nascosto + anteprima) e chiude il pannello.
@@ -759,3 +875,127 @@ function _iconPickerSelect(cid, emoji) {
   document.getElementById(cid + '_preview').textContent = emoji;
   document.getElementById(cid + '_panel').style.display = 'none';
 }
+
+// ── Pulsante 😊 nei campi di testo liberi ──
+// Un campo con l'attributo data-simboli riceve un pulsante 😊 dentro, a destra (stesso schema
+// del 🧮 dei campi importo, calculator.js): apre la lista dei simboli e quello scelto entra
+// dove stava il cursore, al posto dell'eventuale testo selezionato. Per aggiungerlo a un campo
+// basta l'attributo: l'aggancio lo fa l'osservatore del modale, qui in fondo.
+// Il pannello si chiude scegliendo un simbolo, con Esc, cliccando fuori o col secondo clic su
+// 😊. In testa i due gruppi pensati per le descrizioni, poi gli altri nell'ordine di sempre.
+let _simPanel = null, _simTarget = null, _simSel = null;
+const _SIM_PRIMA = ['segni', 'feste'];
+const _simGruppi = () => [
+  ..._SIM_PRIMA.map(id => EMOJI_GROUPS.find(g => g.id === id)).filter(Boolean),
+  ...EMOJI_GROUPS.filter(g => !_SIM_PRIMA.includes(g.id)),
+];
+
+function _simboliChiudi() {
+  if (_simPanel) _simPanel.remove();
+  _simPanel = _simTarget = _simSel = null;
+}
+
+function _simboliApri(campo, btn) {
+  if (_simTarget === campo) { _simboliChiudi(); return; }
+  _simboliChiudi();
+  _simTarget = campo;
+  // La selezione si legge adesso: il campo di ricerca del pannello prenderà il fuoco.
+  const n = campo.value.length;
+  _simSel = [campo.selectionStart ?? n, campo.selectionEnd ?? n];
+
+  // ⚠️ Il pannello sta dentro il velo del modale, non nel corpo del modale: quello scorre
+  // (overflow-y:auto) e lo ritaglierebbe, come succedeva al selettore delle categorie. Stando
+  // nel velo, sparisce anche quando il modale si chiude senza un clic (es. Esc o Invio).
+  // Il velo copre tutta la finestra, quindi le coordinate di position:fixed restano quelle
+  // della finestra anche dove il tema gli dà un backdrop-filter.
+  const host = campo.closest('.modal-overlay') || document.body;
+  const p = document.createElement('div');
+  p.className = 'icon-picker-panel simboli-panel';
+  p.innerHTML = `<input type="text" class="form-control" placeholder="Cerca… (es. natale, fatto, auto)">
+    <div class="icon-grid"></div>`;
+  const cerca = p.querySelector('input'), griglia = p.querySelector('.icon-grid');
+  const disegna = () => { griglia.innerHTML = _emojiGridHtml(cerca.value, _simGruppi()); };
+  cerca.addEventListener('input', disegna);
+  // Invio sceglie il primo simbolo trovato: si cerca e si inserisce senza mouse.
+  cerca.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const primo = griglia.querySelector('[data-e]');
+    if (primo) _simboliInserisci(primo.dataset.e);
+  });
+  griglia.addEventListener('click', e => {
+    const b = e.target.closest('[data-e]');
+    if (b) _simboliInserisci(b.dataset.e);
+  });
+  disegna();
+  host.appendChild(p);
+  _simPanel = p;
+
+  // Sotto il pulsante, allineato al suo bordo destro; sopra se sotto non c'è posto. Sempre
+  // dentro la finestra.
+  const r = btn.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
+  const top  = r.bottom + 4 + h <= innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - 4 - h);
+  p.style.left = left + 'px';
+  p.style.top  = top + 'px';
+  cerca.focus();
+}
+
+function _simboliInserisci(sym) {
+  const campo = _simTarget, [da, a] = _simSel || [0, 0];
+  _simboliChiudi();
+  if (!campo) return;
+  campo.setRangeText(sym, da, a, 'end');
+  campo.focus();
+  // Chi ascolta il campo deve accorgersene come di un carattere scritto: in Transazioni i
+  // suggerimenti di chiave # si ricalcolano su 'input'.
+  campo.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+// Aggiunge il pulsante 😊 a un campo (idempotente). Avvolge il campo in un contenitore
+// relativo, così il pulsante può stargli dentro, a destra.
+function _simboliAggancia(campo) {
+  if (campo.dataset.simboliPronto) return;
+  campo.dataset.simboliPronto = '1';
+  const wrap = document.createElement('div');
+  wrap.className = 'simboli-field-wrap';
+  campo.parentNode.insertBefore(wrap, campo);
+  wrap.appendChild(campo);
+  campo.classList.add('has-simboli-btn');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'simboli-field-btn';
+  btn.tabIndex = -1;                                     // il Tab resta fra i campi
+  btn.title = 'Inserisci un simbolo';
+  btn.textContent = '😊';
+  btn.addEventListener('mousedown', e => e.preventDefault());   // non togliere il fuoco al campo
+  btn.addEventListener('click', () => _simboliApri(campo, btn));
+  wrap.appendChild(btn);
+}
+
+// Fuori dal pannello e dal suo pulsante, un clic lo chiude; Esc pure, e lì si ferma (fase di
+// cattura): non deve arrivare a chi chiuderebbe anche altro.
+document.addEventListener('mousedown', e => {
+  if (_simPanel && !_simPanel.contains(e.target) && !e.target.closest('.simboli-field-btn')) _simboliChiudi();
+}, true);
+document.addEventListener('keydown', e => {
+  if (_simPanel && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); _simboliChiudi(); }
+}, true);
+window.addEventListener('resize', () => { if (_simPanel) _simboliChiudi(); });
+
+// Osserva il corpo del modale: a ogni openModal() aggancia il pulsante ai campi data-simboli
+// nuovi, e chiude il pannello se il campo a cui serviva non c'è più.
+(function () {
+  const installa = () => {
+    const body = document.getElementById('modalBody');
+    if (!body) return;
+    const scan = () => {
+      body.querySelectorAll('[data-simboli]').forEach(_simboliAggancia);
+      if (_simTarget && !_simTarget.isConnected) _simboliChiudi();
+    };
+    scan();
+    new MutationObserver(scan).observe(body, { childList: true, subtree: true });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installa);
+  else installa();
+})();

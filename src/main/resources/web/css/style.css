@@ -240,7 +240,7 @@ html:not(:where([data-theme="carta"],[data-theme="warm_gray_dark"],[data-theme="
 
   /* ── Popover e menu: bianchi e opachi ── */
   & :is(.ctx-menu, .cat-picker-list, .sched-tag-dropdown, #dash-tooltip, #portfolio-ctx-menu,
-        #sched-ctx-menu, #shortcutsPanel, .nav-sub-flyout, .calc-panel, #helpPop) {
+        #sched-ctx-menu, #shortcutsPanel, .nav-sub-flyout, .calc-panel, #helpPop, .icon-picker-panel) {
     background:#ffffff !important;
     border-color:var(--border);
     box-shadow:0 10px 30px -8px rgba(38,33,28,.20), 0 2px 6px rgba(38,33,28,.06);
@@ -509,7 +509,7 @@ html:not(:where([data-theme="carta"],[data-theme="warm_gray_dark"],[data-theme="
 
   /* ── Popover e menu: opachi, un gradino sopra la card (--popover) ── */
   & :is(.ctx-menu, .cat-picker-list, .sched-tag-dropdown, #dash-tooltip, #portfolio-ctx-menu,
-        #sched-ctx-menu, #shortcutsPanel, .nav-sub-flyout, .calc-panel, #helpPop) {
+        #sched-ctx-menu, #shortcutsPanel, .nav-sub-flyout, .calc-panel, #helpPop, .icon-picker-panel) {
     background:#35322f !important;
     border-color:#4a4642;
     box-shadow:0 12px 32px rgba(0,0,0,.5);
@@ -615,7 +615,7 @@ html:not(:where([data-theme="carta"],[data-theme="warm_gray_dark"],[data-theme="
   background-color: #1c2230;
   color: var(--txt);
 }
-/* Popover flottanti (category picker, tag dropdown, tooltip bubble, context menu,
+/* Popover flottanti (category picker, tag dropdown, tooltip bubble, context menu, simboli,
    calcolatrice): sfondo opaco — non hanno nulla dietro.
    La calcolatrice in particolare galleggia su un overlay trasparente ai click
    (.calc-overlay, pointer-events:none): col --bg2 semi-trasparente del tema si
@@ -629,6 +629,7 @@ html:not(:where([data-theme="carta"],[data-theme="warm_gray_dark"],[data-theme="
 [data-theme="glassy"] #shortcutsPanel,
 [data-theme="glassy"] .nav-sub-flyout,
 [data-theme="glassy"] .calc-panel,
+[data-theme="glassy"] .icon-picker-panel,
 [data-theme="glassy"] #helpPop {
   background: rgba(28,34,48,.96) !important;
   border-color: rgba(255,255,255,.14);
@@ -2048,16 +2049,24 @@ button.te-reset-btn:hover { opacity:1; color:var(--accent); }
   font-size:var(--fs-sm,11px); color:var(--txt2); white-space:nowrap;
 }
 
-/* Resoconto raggruppato: la riga del gruppo si apre sui suoi movimenti (r-detail).
-   Solo variabili di tema, così regge su tutti e quattro i temi senza override. */
+/* Resoconto raggruppato: la riga del gruppo si apre sui suoi movimenti (r-detail), che stanno
+   in una tabella annidata e rientrata (r-sub) con le proprie intestazioni.
+   Solo variabili di tema, così regge su tutti e quattro i temi senza override.
+   ⚠️ #rResults davanti non è decorativo: serve a battere `tr:hover td` dei temi scuri
+   ([data-theme] tr:hover td), che altrimenti ricolorerebbe l'intera fascia dei movimenti. */
 .r-group { cursor:pointer; }
 .r-caret { display:inline-block; width:12px; color:var(--txt3); font-size:10px; }
-.r-detail { cursor:pointer; font-size:var(--fs-sm,11px); }
-.r-detail > td { background:var(--bg3); }
-.r-detail > td:first-child { padding-left:26px; }
-.r-det-date { color:var(--txt2); margin-right:6px; font-variant-numeric:tabular-nums; }
-.r-det-meta { color:var(--txt3); margin-left:6px; }
-.r-det-cat { color:var(--txt3); }   /* categoria e conto, nelle colonne accanto alla descrizione */
+#rResults .r-detail > td,
+#rResults .r-detail:hover > td { background:var(--bg3); padding:4px 10px 10px 28px; }
+#rResults .r-sub { background:var(--bg2); border:1px solid var(--border); border-collapse:separate;
+  border-spacing:0; border-radius:var(--radius-ctl,6px); overflow:hidden; }
+#rResults .r-sub th { padding:5px 10px; font-size:var(--fs-xs,10px); background:transparent; }
+#rResults .r-sub td { padding:4px 10px; font-size:var(--fs-md,12px); }
+#rResults .r-sub tbody tr { cursor:pointer; }
+.r-det-date, .r-det-amt { width:1%; white-space:nowrap; }   /* strette: lo spazio va al testo */
+.r-det-date { color:var(--txt2); }
+.r-det-meta { color:var(--txt3); margin-left:6px; }   /* «+N descrizioni» nella riga del gruppo */
+.r-det-cat { color:var(--txt3); }
 
 /* ─── Colori importo ─────────────────────────────────────────────────────── */
 .amount-income   { color:var(--income);  font-weight:600; }
@@ -2311,6 +2320,34 @@ tr.tx-selected td { background:rgba(124,124,255,.07); }
   border-radius:4px; cursor:pointer; line-height:1;
 }
 .icon-btn:hover { background:var(--bg4); }
+/* Nome del gruppo nella griglia a lista intera: flex-basis 100% lo mette su una riga sua. */
+.icon-grid-group {
+  flex-basis:100%; padding:8px 2px 2px; font-size:var(--fs-xs,10px); font-weight:600;
+  color:var(--txt3); text-transform:uppercase; letter-spacing:.06em;
+}
+.icon-grid-group:first-child { padding-top:0; }
+.icon-grid-empty { padding:8px 2px; color:var(--txt3); font-size:var(--fs-md,12px); }
+
+/* Pulsante 😊 dei campi di testo liberi (attributo data-simboli, utils.js): stesso schema
+   del 🧮 dei campi importo. In alto e non centrato, perché il campo può essere una textarea:
+   su un input di una riga cade comunque in mezzo. */
+.simboli-field-wrap { position:relative; display:block; }
+.form-control.has-simboli-btn { padding-right:34px; }
+.simboli-field-btn {
+  position:absolute; top:5px; right:5px;
+  width:24px; height:24px; padding:0; border:none; border-radius:5px;
+  background:transparent; cursor:pointer; font-size:14px; line-height:1;
+  display:flex; align-items:center; justify-content:center;
+  opacity:.55; transition:opacity .15s, background .15s;
+}
+.simboli-field-btn:hover { opacity:1; background:var(--bg4); }
+/* Il pannello galleggia in position:fixed: lo posiziona il JS, sotto o sopra il pulsante. */
+/* Simboli più grandi che nel selettore delle categorie (19px): qui si sceglie fra simboli
+   piccoli e simili (frecce, spunte, pallini), e a quella misura si confondevano. Pannello e
+   griglia crescono di conseguenza, per tenere ~9 simboli per riga. */
+.simboli-panel { position:fixed; z-index:1100; margin-top:0; width:410px; max-width:calc(100vw - 16px); }
+.simboli-panel .icon-grid { max-height:330px; }
+.simboli-panel .icon-btn { font-size:26px; padding:5px 6px; }
 
 /* Chip di selezione tag/conti — usata in Resoconti, Pianificate e Transazioni.
    Definizione unica: prima esisteva un secondo blocco .tag-chip nella sezione Report che,

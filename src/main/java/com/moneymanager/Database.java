@@ -4767,6 +4767,37 @@ public class Database {
      * spese/commissioni) e il P&L realizzato, calcolato con un walk-through cronologico
      * dei buy/sell che ricostruisce il costo medio runtime (corretto anche con vendite parziali).
      */
+    /**
+     * Commissione pagata su ogni compravendita, in rapporto al controvalore: una riga per
+     * operazione, {asset_type, rate} con rate in frazione (0.0015 = 0,15%). Serve a stimare la
+     * commissione di una vendita non ancora fatta (colonna "Netto se vendi" in portfolio.js,
+     * che ne prende la mediana per tipo). Solo lettura: la stima la fa il JS.
+     * La commissione d'acquisto sta sulla riga 'buy'; quella di vendita sulla figlia 'expense'
+     * con nota 'Commissione' — legata da parent_pt_id, o (righe pre-v24) da titolo + data.
+     * Le operazioni senza commissione registrata (posizioni caricate a mano) non dicono niente
+     * sulla tariffa e si escludono.
+     */
+    public List<Map<String, Object>> getPortfolioCommissionRates() throws SQLException {
+        return queryList("""
+            SELECT p.asset_type, pt.commission / (pt.quantity * pt.price
+                       / (CASE WHEN p.asset_type = 'bond' THEN 100.0 ELSE 1.0 END)) AS rate
+            FROM portfolio_transactions pt
+            JOIN portfolio p ON p.id = pt.portfolio_id
+            WHERE pt.type = 'buy' AND pt.commission > 0 AND pt.quantity * pt.price > 0
+            UNION ALL
+            SELECT p.asset_type, SUM(c.commission) / (s.quantity * s.price
+                       / (CASE WHEN p.asset_type = 'bond' THEN 100.0 ELSE 1.0 END)) AS rate
+            FROM portfolio_transactions s
+            JOIN portfolio p ON p.id = s.portfolio_id
+            JOIN portfolio_transactions c
+              ON c.type = 'expense' AND c.notes = 'Commissione' AND c.commission > 0
+             AND (c.parent_pt_id = s.id
+                  OR (c.parent_pt_id IS NULL AND c.portfolio_id = s.portfolio_id AND c.date = s.date))
+            WHERE s.type = 'sell' AND s.quantity * s.price > 0
+            GROUP BY s.id
+        """);
+    }
+
     public List<Map<String, Object>> getPortfolio() throws SQLException {
         // Aggregati storici per posizione: somme di buy/sell/cedole/dividendi/spese/commissioni
         // I valori principal (qty*price) sono sommati grezzi: JS converte per bond (÷100)
@@ -4788,6 +4819,7 @@ public class Database {
                    COALESCE(agg.total_other_expenses,   0)        AS total_other_expenses,
                    COALESCE(agg.total_sell_commissions, 0)        AS total_sell_commissions,
                    COALESCE(agg.total_buy_commissions,  0)        AS total_buy_commissions,
+                   COALESCE(agg.total_taxes,            0)        AS total_taxes,
                    -- Quante pianificate ATTIVE già coprono le cedole di questa posizione: serve
                    -- solo a dire "0 o non 0" (vedi portfolio.js/init.js, avviso cedola non
                    -- pianificata), non un conteggio storico — per questo è una subquery correlata
@@ -4817,7 +4849,10 @@ public class Database {
                        -- Servono a scorporare la commissione dal P&L mkt, che per definizione
                        -- misura la sola variazione di prezzo (avg_price la include invece già).
                        SUM(CASE WHEN pt.type = 'buy'
-                                THEN COALESCE(pt.commission,0) ELSE 0 END)             AS total_buy_commissions
+                                THEN COALESCE(pt.commission,0) ELSE 0 END)             AS total_buy_commissions,
+                       -- Imposte su rendite già pagate (registerPortfolioTax): servono alla
+                       -- colonna "Netto se vendi", che dice quanto resta davvero in tasca.
+                       SUM(CASE WHEN pt.type = 'tax' THEN pt.price ELSE 0 END)         AS total_taxes
                 FROM portfolio_transactions pt
                 GROUP BY pt.portfolio_id
             ) agg ON agg.portfolio_id = p.id

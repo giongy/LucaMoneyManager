@@ -52,7 +52,7 @@ sopravvive al lavoro che descrive diventa un secondo posto dove cercare la verit
 ```
 JS Frontend (js/pages/*.js, 14 moduli)
     ↓  cefQuery (payload JSON in Base64)      ↑ stessa API anche via HTTP LAN (WebServer)
-Bridge.java (~1130 LOC) — dispatch 144 operazioni (+4 dialog nativi fuori dispatch)
+Bridge.java (~1130 LOC) — dispatch 145 operazioni (+4 dialog nativi fuori dispatch)
     ↓
 Database.java (~7070 LOC) — tutte le query JDBC, schema, transazioni
     ↓            ↘ classi di dominio: Giornale (~1060), Manutenzione (~160)

@@ -191,7 +191,7 @@ in entrambi i casi su `Thread.ofVirtual()`, per non bloccare il thread chiamante
 
 ### Tutto il resto: `dispatch(method, params, browser)`
 Switch gigante in [Bridge.java](../src/main/java/com/moneymanager/Bridge.java) → `dispatch`.
-**144 case** raggruppati per dominio (più i 4 `choose*` gestiti prima, sopra):
+**145 case** raggruppati per dominio (più i 4 `choose*` gestiti prima, sopra):
 
 | Sezione | Esempi di method | Delega a |
 |---------|------------------|----------|

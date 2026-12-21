@@ -549,6 +549,7 @@ public class Bridge extends CefMessageRouterHandlerAdapter {
 
             // ─── Portafoglio ───────────────────────────────────────────────
             case "getPortfolio"             -> db.getPortfolio();
+            case "getPortfolioCommissionRates" -> db.getPortfolioCommissionRates();
             case "getPortfolioTransactions" -> db.getPortfolioTransactions(p.get("portfolio_id").getAsInt());
             case "buyStock"                 -> db.buyStock(p);
             case "sellStock"                -> db.sellStock(p);

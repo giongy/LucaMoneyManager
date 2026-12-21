@@ -81,7 +81,7 @@ function portfolioItemValue(i, useAvg = false) {
 
 // Commissione d'acquisto ancora "dentro" la posizione detenuta.
 // avg_price incorpora le commissioni di acquisto (vedi buyStock), quindi ogni calcolo
-// basato su avg_price le sconta già. Il P&L mkt però deve misurare la sola variazione
+// basato su avg_price le sconta già. La Var. prezzo (ex P&L mkt) però deve misurare la sola variazione
 // di prezzo: per scorporarle serve la quota di commissione relativa alle quote ancora
 // in portafoglio — sul venduto la commissione è già confluita nel realized.
 function heldBuyCommission(i) {
@@ -91,6 +91,77 @@ function heldBuyCommission(i) {
   const totQty  = i.quantity + soldQty;
   if (totQty <= 0) return 0;
   return buyComm * (i.quantity / totQty);
+}
+
+// Costi di una posizione: tutto ciò che è uscito oltre al prezzo dei titoli, per comprarli e
+// tenerli — commissioni di acquisto e vendita più le altre spese registrate sul titolo (Tobin
+// tax, bollo…). Restano fuori il rateo (torna con la cedola) e le imposte su rendite, che sono
+// una quota del guadagno e non un costo.
+function positionCosts(i) {
+  return (i.total_commissions || 0) + (i.total_other_expenses || 0);
+}
+
+// Tariffa di commissione stimata per tipo ('equity'/'bond'), ricavata dalle operazioni già fatte:
+// mediana di commissione/controvalore (api.getPortfolioCommissionRates). La mediana e non la
+// media perché qualche riga anomala (mercato estero, commissione inserita a mano) non deve
+// spostare la stima. Senza storico per quel tipo si usa quello dell'altro; senza nessuno, 0.
+let _portfolioCommRates = { equity: 0, bond: 0 };
+function _computeCommRates(rows) {
+  const median = a => { if (!a.length) return null; const s = a.slice().sort((x,y)=>x-y), m = s.length >> 1;
+                        return s.length % 2 ? s[m] : (s[m-1] + s[m]) / 2; };
+  const by = t => rows.filter(r => (r.asset_type || 'equity') === t && r.rate > 0).map(r => r.rate);
+  const all = median(rows.filter(r => r.rate > 0).map(r => r.rate)) || 0;
+  return { equity: median(by('equity')) ?? all, bond: median(by('bond')) ?? all };
+}
+
+// "Netto se vendi": cosa resta in tasca, rispetto a quanto speso, se si vendesse tutto ora.
+// Parte dal Rendimento (ex Tot. Return) (prezzo + plusvalenze realizzate + cedole/dividendi − commissioni e
+// spese) e toglie ciò che manca per chiudere davvero la posizione:
+//   - commissione di vendita stimata (tariffa mediana dello storico × valore attuale);
+//   - imposta sulla plusvalenza: (valore − commissione − carico) × aliquota, solo se positiva.
+//     Il carico (avg_price) contiene già le commissioni d'acquisto, che sono deducibili; la
+//     Tobin tax invece no, quindi resta fuori dalla base ma è già tolta nel Rendimento.
+//     Aliquota: 26% per le azioni, quella della cedola per le obbligazioni (12,5% titoli di
+//     Stato, 26% gli altri — la stessa che vale sulla plusvalenza);
+//   - imposte su rendite già pagate su questo titolo (registerPortfolioTax).
+// Non conosce le minusvalenze pregresse ("zainetto"): se ce ne sono, l'imposta vera è minore.
+// Su una posizione chiusa le due stime valgono 0 e resta il risultato effettivo.
+function positionNetIfSold(i) {
+  const isBond = i.asset_type === 'bond';
+  const div    = isBond ? 100 : 1;
+  const tr     = positionTotalReturn(i);
+  const value  = tr.currentValue;
+  const carico = i.quantity * (i.avg_price || 0) / div;
+  const rate   = _portfolioCommRates[isBond ? 'bond' : 'equity'] || 0;
+  const sellComm = i.quantity > 0 ? value * rate : 0;
+  const taxRate  = (isBond ? (i.coupon_tax ?? 12.5) : 26) / 100;
+  const gain     = value - sellComm - carico;
+  const tax      = gain > 0 ? gain * taxRate : 0;
+  const paidTax  = i.total_taxes || 0;
+  const net = tr.totalReturn - sellComm - tax - paidTax;
+  // % sulla stessa base del Rendimento (positionTotalReturn), così le due si confrontano
+  const maxInvested = (i.quantity + (i.total_sold_qty || 0)) * (i.avg_price || 0) / div;
+  const pct = maxInvested > 0 ? (net / maxInvested) * 100 : 0;
+  return { net, pct, sellComm, tax, taxRate, rate, gain, paidTax, totalReturn: tr.totalReturn, value };
+}
+
+// Il conto di "Netto se vendi" riga per riga, per il tooltip della colonna.
+function _netIfSoldTooltip(n, open) {
+  const pct = v => (v * 100).toLocaleString('it-IT', { maximumFractionDigits: 3 }) + '%';
+  const lines = [
+    open ? 'Se vendessi tutto ora, rispetto a quanto hai speso:' : 'Posizione chiusa: risultato effettivo',
+    `Rendimento (prezzo, cedole/dividendi, costi già pagati)  ${fmt.currency(n.totalReturn)}`,
+  ];
+  if (open) {
+    lines.push(`− commissione di vendita stimata (${pct(n.rate)} del valore)  ${fmt.currency(n.sellComm)}`);
+    lines.push(n.gain > 0
+      ? `− imposta ${pct(n.taxRate)} sulla plusvalenza di ${fmt.currency(n.gain)}  ${fmt.currency(n.tax)}`
+      : '− imposta: nessuna, la vendita sarebbe in perdita');
+  }
+  if (n.paidTax > 0) lines.push(`− imposte su rendite già pagate  ${fmt.currency(n.paidTax)}`);
+  lines.push(`= ${fmt.currency(n.net)}`);
+  if (open) lines.push('', 'Tariffa stimata dalle tue compravendite passate (mediana). Non tiene conto di eventuali minusvalenze pregresse, che ridurrebbero l\'imposta.');
+  return lines.join('\n');
 }
 
 // Vero se un'obbligazione attiva, con cedola (non zero-coupon) e scadenza ancora futura, non ha
@@ -170,8 +241,11 @@ function positionTotalReturn(i) {
 // e la vista attiva. Carica posizioni e conti, calcola i totali e collega gli handler.
 async function renderPortfolio() {
   const pg = document.getElementById('pg-portfolio');
-  const [items, accounts] = await Promise.all([api.getPortfolio(), api.getAccounts()]);
+  const [items, accounts, commRates] = await Promise.all([api.getPortfolio(), api.getAccounts(),
+                                                          // la stima è un di più: se manca, la pagina resta in piedi
+                                                          api.getPortfolioCommissionRates().catch(() => [])]);
   _portfolioItems = items;
+  _portfolioCommRates = _computeCommRates(commRates || []);
   const investAccounts = accounts.filter(a => a.type === 'investment' && !a.is_closed);
 
   const visibleItems = items
@@ -180,9 +254,10 @@ async function renderPortfolio() {
 
   const totalInvested    = visibleItems.reduce((s,i) => s + portfolioItemValue(i, true), 0);
   const totalCurrent     = visibleItems.reduce((s,i) => s + portfolioItemValue(i, false), 0);
+  const totalCosts       = visibleItems.reduce((s,i) => s + positionCosts(i), 0);
   const totalCommissions = visibleItems.reduce((s,i) => s + (i.total_commissions || 0), 0);
   // P&L mercato = sola variazione di prezzo: scorpora le commissioni d'acquisto che
-  // avg_price (e quindi totalInvested) include già. Coerente con la colonna "P&L mkt".
+  // avg_price (e quindi totalInvested) include già. Coerente con la colonna "Var. prezzo".
   const totalHeldBuyComm = visibleItems.reduce((s,i) => s + heldBuyCommission(i), 0);
   const totalPnL         = totalCurrent - totalInvested + totalHeldBuyComm;
   const pnlBase          = totalInvested - totalHeldBuyComm;
@@ -256,13 +331,13 @@ async function renderPortfolio() {
         <div class="stat-label">📊 Valore Attuale</div>
         <div class="stat-value" style="color:var(--accent2)">${fmt.currency(totalCurrent)}</div>
       </div>
-      <div class="stat-card" title="Variazione di prezzo dei titoli ancora in portafoglio: valore attuale − prezzo pagato al mercato (commissioni escluse, sono nel Tot. Return)">
-        <div class="stat-label">📈 P&L Mercato</div>
+      <div class="stat-card" title="Variazione di prezzo dei titoli ancora in portafoglio: valore attuale − prezzo pagato al mercato (commissioni escluse, sono nel Rendimento)">
+        <div class="stat-label">📈 Var. prezzo</div>
         <div class="stat-value ${totalPnL>=0?'pnl-positive':'pnl-negative'}">${fmt.currency(totalPnL)}</div>
         <div class="stat-sub ${totalPnL>=0?'pnl-positive':'pnl-negative'}">${fmt.pct(pnlPct)}</div>
       </div>
-      <div class="stat-card" title="Rendimento totale: P&L mercato + cedole + dividendi + plusvalenze realizzate − tutte le commissioni e spese">
-        <div class="stat-label">🏁 Tot. Return</div>
+      <div class="stat-card" title="Rendimento totale, già maturato: variazione di prezzo + cedole + dividendi + plusvalenze realizzate − tutte le commissioni e spese">
+        <div class="stat-label">🏁 Rendimento</div>
         <div class="stat-value ${totalReturnAll>=0?'pnl-positive':'pnl-negative'}">${fmt.currency(totalReturnAll)}</div>
         <div class="stat-sub ${totalReturnAll>=0?'pnl-positive':'pnl-negative'}">${fmt.pct(totalReturnPct)}</div>
       </div>
@@ -277,10 +352,11 @@ async function renderPortfolio() {
         <div class="stat-label">🏷️ Nominale (a 100)</div>
         <div class="stat-value" style="color:var(--txt2)">${fmt.currency(totalNominal)}</div>
       </div>` : ''}
-      ${totalCommissions > 0 ? `
-      <div class="stat-card">
-        <div class="stat-label">💸 Commissioni</div>
-        <div class="stat-value" style="color:var(--txt2)">${fmt.currency(totalCommissions)}</div>
+      ${totalCosts > 0 ? `
+      <div class="stat-card" title="Tutto ciò che è uscito oltre al prezzo dei titoli: commissioni di acquisto e vendita, Tobin tax e altre spese registrate sui titoli. Escluse le imposte sulle plusvalenze (sono una quota del guadagno) e il rateo (torna con la cedola).">
+        <div class="stat-label">💸 Costi</div>
+        <div class="stat-value" style="color:var(--txt2)">${fmt.currency(totalCosts)}</div>
+        <div class="stat-sub" style="color:var(--txt3)">Comm. ${fmt.currency(totalCommissions)} · Altre ${fmt.currency(totalCosts - totalCommissions)}</div>
       </div>` : ''}
     </div>
     <div class="card">
@@ -298,10 +374,12 @@ async function renderPortfolio() {
             ['avg',      'Prezzo Medio',  ''],
             ['cur',      'Prezzo Att.',   ''],
             ['valore',   'Valore',        'text-right'],
-            ['nettocg',  'P&L netto CG',  'text-right'],
-            ['comm',     'Comm.',         'text-right'],
-            ['pnl',      'P&L mkt',       'text-right'],
-            ['totret',   'Tot. Return',   'text-right'],
+            // Dal lordo al netto, da sinistra a destra: ogni colonna è la precedente con
+            // qualcosa in più o in meno, e il risultato finale chiude la riga.
+            ['pnl',      'Var. prezzo',   'text-right'],
+            ['comm',     'Costi',         'text-right'],
+            ['totret',   'Rendimento',    'text-right'],
+            ['nettocg',  'Netto se vendi','text-right'],
           ].map(([col, label, cls]) => {
             const active = _portfolioSort.col === col;
             const ind = active ? (_portfolioSort.dir > 0 ? ' ▲' : ' ▼') : '';
@@ -315,14 +393,13 @@ async function renderPortfolio() {
             const val  = portfolioItemValue(i, false);
             const cost = portfolioItemValue(i, true);
             const tr   = positionTotalReturn(i);
-            // P&L mkt = sola variazione di prezzo, al lordo della commissione d'acquisto
-            // (che avg_price — e quindi cost — include già). Il Tot. Return resta netto.
+            // Var. prezzo = sola variazione di prezzo, al lordo della commissione d'acquisto
+            // (che avg_price — e quindi cost — include già). Il Rendimento resta netto.
             const pnl  = val - cost + heldBuyCommission(i);
-            // P&L mkt al netto del capital gain: solo azioni in guadagno, 26% sulla plusvalenza da prezzo.
-            const isEq = (i.asset_type || 'equity') === 'equity';
-            const nettoCg = (isEq && pnl > 0) ? pnl * 0.74 : null;
-            return { ...i, _val: val, _cost: cost, _pnl: pnl, _comm: i.total_commissions || 0,
-                     _totret: tr.totalReturn, _totretPct: tr.pct, _nettoCg: nettoCg };
+            // Netto se vendi: vedi positionNetIfSold (commissione di vendita e imposta stimate).
+            const nis = positionNetIfSold(i);
+            return { ...i, _val: val, _cost: cost, _pnl: pnl, _comm: positionCosts(i),
+                     _totret: tr.totalReturn, _totretPct: tr.pct, _nettoCg: nis.net, _nis: nis };
           });
           const col = _portfolioSort.col, dir = _portfolioSort.dir;
           rows.sort((a, b) => {
@@ -409,10 +486,10 @@ async function renderPortfolio() {
                 </div>
               </td>
               <td class="text-right">${fmt.currency(val)}</td>
-              <td class="text-right ${i._nettoCg != null ? 'pnl-positive' : ''}" style="font-size:12px" title="P&L mkt al netto del capital gain (26% sulla plusvalenza da prezzo). Solo azioni in guadagno.">${i._nettoCg != null ? fmt.currency(i._nettoCg) : '<span style="color:var(--txt3)">—</span>'}</td>
-              <td class="text-right" style="color:var(--txt3);font-size:12px">${comm > 0 ? fmt.currency(comm) : '—'}</td>
-              <td class="text-right ${pnl>=0?'pnl-positive':'pnl-negative'}" title="P&L della sola variazione di prezzo: prezzo attuale vs prezzo pagato al mercato (esclusi cedole, dividendi, commissioni). Il Tot. Return include invece le commissioni.">${fmt.currency(pnl)}<br><small>${fmt.pct(pnlP)}</small></td>
-              <td class="text-right ${totret>=0?'pnl-positive':'pnl-negative'}" title="Rendimento complessivo: valore attuale + vendite + cedole/dividendi − acquisti − commissioni − spese">${fmt.currency(totret)}<br><small>${fmt.pct(totretPct)}</small></td>
+              <td class="text-right ${pnl>=0?'pnl-positive':'pnl-negative'}" title="Variazione della sola quotazione: prezzo attuale vs prezzo pagato al mercato (esclusi cedole, dividendi, commissioni). Il Rendimento include invece tutto.">${fmt.currency(pnl)}<br><small>${fmt.pct(pnlP)}</small></td>
+              <td class="text-right" style="color:var(--txt3);font-size:12px" title="Commissioni ${fmt.currency(i.total_commissions || 0)} · altre spese (Tobin tax…) ${fmt.currency(i.total_other_expenses || 0)}">${comm > 0 ? fmt.currency(comm) : '—'}</td>
+              <td class="text-right ${totret>=0?'pnl-positive':'pnl-negative'}" title="Rendimento complessivo, già maturato: valore attuale + vendite + cedole/dividendi − acquisti − commissioni − spese">${fmt.currency(totret)}<br><small>${fmt.pct(totretPct)}</small></td>
+              <td class="text-right ${i._nettoCg >= 0 ? 'pnl-positive' : 'pnl-negative'}" style="font-weight:600" title="${esc(_netIfSoldTooltip(i._nis, i.quantity > 0))}">${fmt.currency(i._nettoCg)}<br><small style="font-weight:400">${fmt.pct(i._nis.pct)}</small></td>
             </tr>`;
           }).join('');
         })()}
@@ -726,7 +803,7 @@ function renderEquityAnalisi(equities) {
   const perfTable = rows => `<table style="width:100%;font-size:12px;border-collapse:collapse">
     <thead><tr style="color:var(--txt3);border-bottom:1px solid var(--border)">
       <th style="text-align:left;padding:4px 6px">Ticker</th>
-      <th style="text-align:right;padding:4px 6px">Tot. Return</th>
+      <th style="text-align:right;padding:4px 6px">Rendimento</th>
       <th style="text-align:right;padding:4px 6px">%</th>
       <th style="text-align:right;padding:4px 6px">Valore</th>
       <th style="text-align:right;padding:4px 6px">Alloc.</th>
@@ -746,11 +823,11 @@ function renderEquityAnalisi(equities) {
   if (splitPerf) {
     perfHtml = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;${mt}">
       <div class="card" style="padding:16px">
-        <div style="font-weight:600;margin-bottom:10px;color:var(--income)">▲ Top performer (Tot. Return %)</div>
+        <div style="font-weight:600;margin-bottom:10px;color:var(--income)">▲ Top performer (Rendimento %)</div>
         ${perfTable(ranked.slice(0, 5))}
       </div>
       <div class="card" style="padding:16px">
-        <div style="font-weight:600;margin-bottom:10px;color:var(--expense)">▼ Peggiori (Tot. Return %)</div>
+        <div style="font-weight:600;margin-bottom:10px;color:var(--expense)">▼ Peggiori (Rendimento %)</div>
         ${perfTable(ranked.slice(-5).reverse())}
       </div>
     </div>`;

@@ -191,6 +191,7 @@ const api = {
 
   // Portafoglio
   getPortfolio:             ()      => callJava('getPortfolio', {}),
+  getPortfolioCommissionRates: ()   => callJava('getPortfolioCommissionRates', {}),
   getPortfolioTransactions: (id)    => callJava('getPortfolioTransactions', {portfolio_id: id}),
   buyStock:                 async (data)  => { api._invalidateAccounts(); return callJava('buyStock', data); },
   sellStock:                async (data)  => { api._invalidateAccounts(); return callJava('sellStock', data); },

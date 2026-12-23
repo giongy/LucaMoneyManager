@@ -36,6 +36,11 @@ public class TestTitoli {
         d   = new Database(db);
         raw = DriverManager.getConnection("jdbc:sqlite:" + db);
 
+        // Le spese escluse da budget che il DB ha GIÀ a ottobre 2026 (dati veri dell'utente): il
+        // controllo sulle imposte si misura a differenza da qui, non in assoluto — su una copia
+        // di prod c'erano 74 € di «Prestiti e anticipi» e il controllo falliva senza motivo.
+        escluseOttobrePrima = escluseOttobre();
+
         int uni = id("SELECT id FROM accounts WHERE type NOT IN ('investment','credit') AND is_closed=0 ORDER BY id LIMIT 1");
         int tit = id("SELECT id FROM accounts WHERE type='investment' ORDER BY id LIMIT 1");
         if (uni < 0 || tit < 0) {
@@ -145,12 +150,8 @@ public class TestTitoli {
         ok("la quantità torna in posizione", numQ("SELECT quantity FROM portfolio WHERE id=" + pid), 800);
 
         sez("le categorie escluse non entrano nelle analisi");
-        double lorde = numQ("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE type='expense' AND date LIKE '2026-10%'");
-        double viste = numQ("""
-            SELECT COALESCE(SUM(t.amount),0) FROM transactions t
-            WHERE t.type='expense' AND t.date LIKE '2026-10%'
-              AND COALESCE((SELECT excluded_from_budget FROM categories WHERE id=t.category_id),0)=0""");
-        ok("le imposte registrate sono invisibili a budget e Salute", lorde - viste, chiusa > 0 ? 192.5 : 150);
+        ok("le imposte registrate sono invisibili a budget e Salute",
+           escluseOttobre() - escluseOttobrePrima, chiusa > 0 ? 192.5 : 150);
 
         sez("pulizia: annullando tutto si torna al punto di partenza");
         for (int pt : ids("SELECT id FROM portfolio_transactions WHERE portfolio_id=" + pid
@@ -513,6 +514,16 @@ public class TestTitoli {
     static long count(String sql) throws SQLException {
         try (Statement s = raw.createStatement(); ResultSet r = s.executeQuery(sql)) { return r.next() ? r.getLong(1) : 0; }
     }
+    static double escluseOttobrePrima;
+
+    /** Spese di ottobre 2026 in categorie escluse da budget e report. */
+    static double escluseOttobre() throws SQLException {
+        return numQ("""
+            SELECT COALESCE(SUM(t.amount),0) FROM transactions t
+            WHERE t.type='expense' AND t.date LIKE '2026-10%'
+              AND COALESCE((SELECT excluded_from_budget FROM categories WHERE id=t.category_id),0)=1""");
+    }
+
     static double numQ(String sql) throws SQLException {
         try (Statement s = raw.createStatement(); ResultSet r = s.executeQuery(sql)) { return r.next() ? r.getDouble(1) : 0; }
     }

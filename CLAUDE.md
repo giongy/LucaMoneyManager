@@ -678,7 +678,7 @@ I tre casi che il metodo deve continuare a coprire, e che vanno riprovati toccan
 
 ---
 
-## Schema DB (v29, 24 tabelle)
+## Schema DB (v30, 24 tabelle)
 
 - **Core:** `accounts` (3 stati: `is_closed`, `is_hidden` — nascosto ⇒ sempre chiuso; per le carte anche `payment_day`, `payment_account_id`, `auto_settle` — vedi "Saldo automatico carte"), `categories` (gerarchiche, `expense_nature`, `mobile_favorite` — vedi "Categorie per Android" — `system_key` — vedi "Titoli"), `transactions` (`reconciled`, `attachment_path`, `color`), `transaction_splits`, `transaction_tags`, `tags` (`is_system`, `system_key`)
 - **Budget:** `budgets`, `budget_config` (master_amount mensile/annuale)
@@ -847,6 +847,20 @@ Il conto titoli torna così a zero sulla posizione chiusa: `carico + plusvalenza
      anche **mettere a mano**: è una pura etichetta — nessun calcolo la legge — e serve sui
      movimenti che il portafoglio non conosce. Se un giorno una query cominciasse a filtrare
      per quel tag, questa libertà va rivista.
+
+10. **Le compravendite di prima della v24 sono state portate al modello attuale dalla v30**
+   (`allineaTitoliPreV24`). Erano registrate col modello vecchio — giroconto del solo prezzo,
+   commissione come spesa a parte dal conto di liquidità, nessuna plusvalenza — e il conto
+   titoli non tornava a zero sulle posizioni chiuse, mentre le commissioni risultavano contate
+   due volte (punto 1). La migrazione le riconosce dalla forma: sposta la commissione dentro il
+   giroconto, elimina la spesa **dopo** averne staccato la riga di storico (`transaction_id` è
+   `ON DELETE CASCADE`) e registra la plus/minusvalenza come farebbe `sellStock`. Il conto di
+   liquidità resta identico giorno per giorno, le righe di storico non cambiano (quindi nemmeno
+   PMC e Rendimento). Verificato sulla copia di prod: residuo zero su ogni titolo, salvo i
+   centesimi dell'arrotondamento del PMC a 4 decimali.
+   ⚠️ Il controllo che vale da lì in poi è **saldo dei movimenti del conto titoli − carico delle
+   posizioni aperte = 0**. Non lo mostra nessuna pagina: per i conti investimento l'app espone
+   il valore di mercato, e il saldo contabile non entra in nessun totale.
 
 La stessa spiegazione, in italiano e con i **nomi veri** delle categorie letti dalla chiave, sta
 dentro l'app: pulsante **❓ Come funziona** nella pagina Investimenti (`showPortfolioHelp` in

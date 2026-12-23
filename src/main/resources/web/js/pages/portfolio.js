@@ -123,9 +123,17 @@ function _computeCommRates(rows) {
 //     Tobin tax invece no, quindi resta fuori dalla base ma è già tolta nel Rendimento.
 //     Aliquota: 26% per le azioni, quella della cedola per le obbligazioni (12,5% titoli di
 //     Stato, 26% gli altri — la stessa che vale sulla plusvalenza);
-//   - imposte su rendite già pagate su questo titolo (registerPortfolioTax).
+//   - imposta sulle plusvalenze GIÀ REALIZZATE (realized_pnl − commissioni di vendita), per la
+//     parte non ancora coperta dalle imposte su rendite registrate (registerPortfolioTax): la
+//     banca le addebita settimane dopo la vendita, e fino ad allora il Rendimento contiene la
+//     plusvalenza lorda. Senza questa voce una compravendita in utile faceva SALIRE il netto,
+//     perché alzava il carico delle quote rimaste (meno imposta stimata sul non realizzato)
+//     senza stimare quella dovuta sul realizzato.
+//   L'imposta si calcola sul guadagno complessivo (realizzato + non realizzato), così una
+//   perdita realizzata compensa un utile latente sullo stesso titolo e viceversa.
 // Non conosce le minusvalenze pregresse ("zainetto"): se ce ne sono, l'imposta vera è minore.
-// Su una posizione chiusa le due stime valgono 0 e resta il risultato effettivo.
+// Su una posizione chiusa la commissione stimata vale 0 e resta il risultato effettivo, al netto
+// dell'imposta eventualmente ancora da pagare.
 function positionNetIfSold(i) {
   const isBond = i.asset_type === 'bond';
   const div    = isBond ? 100 : 1;
@@ -135,14 +143,26 @@ function positionNetIfSold(i) {
   const rate   = _portfolioCommRates[isBond ? 'bond' : 'equity'] || 0;
   const sellComm = i.quantity > 0 ? value * rate : 0;
   const taxRate  = (isBond ? (i.coupon_tax ?? 12.5) : 26) / 100;
-  const gain     = value - sellComm - carico;
-  const tax      = gain > 0 ? gain * taxRate : 0;
-  const paidTax  = i.total_taxes || 0;
-  const net = tr.totalReturn - sellComm - tax - paidTax;
+  const gain     = i.quantity > 0 ? value - sellComm - carico : 0;     // non realizzato
+  const realizedGain = (i.realized_pnl || 0) - (i.total_sell_commissions || 0);
+  const totalGain = gain + realizedGain;
+  const taxTotal  = totalGain > 0 ? totalGain * taxRate : 0;           // imposta su tutto il guadagno
+  const paidTax   = i.total_taxes || 0;
+  const tax       = Math.max(0, taxTotal - paidTax);                   // quella ancora da pagare
+  const net = tr.totalReturn - sellComm - paidTax - tax;
   // % sulla stessa base del Rendimento (positionTotalReturn), così le due si confrontano
   const maxInvested = (i.quantity + (i.total_sold_qty || 0)) * (i.avg_price || 0) / div;
   const pct = maxInvested > 0 ? (net / maxInvested) * 100 : 0;
-  return { net, pct, sellComm, tax, taxRate, rate, gain, paidTax, totalReturn: tr.totalReturn, value };
+  // Ripartizione per il tooltip. "Già guadagnato" = ciò che non dipende più dal prezzo:
+  // plusvalenze realizzate al netto della loro imposta (pagata o ancora da pagare) + cedole e
+  // dividendi (registrati già netti). "Vendendo ora" è il resto, per differenza, così le due
+  // parti sommano sempre al netto: contiene il non realizzato, la commissione stimata e le
+  // spese del titolo (Tobin tax, bollo…), che appartengono alla posizione e non a una vendita.
+  const income  = (i.total_coupons || 0) + (i.total_dividends || 0);
+  const realizedNet = realizedGain > 0 ? realizedGain * (1 - taxRate) : realizedGain;
+  const earned  = realizedNet + income;
+  return { net, pct, sellComm, tax, taxRate, rate, gain, realizedGain, totalGain, paidTax,
+           totalReturn: tr.totalReturn, value, income, realizedNet, earned, pending: net - earned };
 }
 
 // Il conto di "Netto se vendi" riga per riga, per il tooltip della colonna.
@@ -152,14 +172,28 @@ function _netIfSoldTooltip(n, open) {
     open ? 'Se vendessi tutto ora, rispetto a quanto hai speso:' : 'Posizione chiusa: risultato effettivo',
     `Rendimento (prezzo, cedole/dividendi, costi già pagati)  ${fmt.currency(n.totalReturn)}`,
   ];
-  if (open) {
-    lines.push(`− commissione di vendita stimata (${pct(n.rate)} del valore)  ${fmt.currency(n.sellComm)}`);
-    lines.push(n.gain > 0
-      ? `− imposta ${pct(n.taxRate)} sulla plusvalenza di ${fmt.currency(n.gain)}  ${fmt.currency(n.tax)}`
-      : '− imposta: nessuna, la vendita sarebbe in perdita');
-  }
+  if (open) lines.push(`− commissione di vendita stimata (${pct(n.rate)} del valore)  ${fmt.currency(n.sellComm)}`);
   if (n.paidTax > 0) lines.push(`− imposte su rendite già pagate  ${fmt.currency(n.paidTax)}`);
+  if (open || Math.abs(n.realizedGain) > 0.005) {
+    const parti = [];
+    if (open) parti.push(`${fmt.currency(n.gain)} se vendi ora`);
+    if (Math.abs(n.realizedGain) > 0.005) parti.push(`${fmt.currency(n.realizedGain)} già realizzati`);
+    const base = `plusvalenza ${fmt.currency(n.totalGain)} (${parti.join(' + ')})`;
+    if (n.totalGain <= 0) lines.push(`− imposta: nessuna, ${base} non positiva`);
+    else if (n.tax > 0) lines.push(`− imposta ${pct(n.taxRate)} ancora da pagare su ${base}  ${fmt.currency(n.tax)}`);
+    else lines.push(`− imposta ${pct(n.taxRate)} su ${base}: già coperta da quelle pagate`);
+  }
   lines.push(`= ${fmt.currency(n.net)}`);
+  // Di cui: già guadagnato / vendendo ora. Solo su posizione aperta con qualcosa di già
+  // incassato: chiusa è tutto "già", e senza incassi sarebbe tutto "vendendo ora".
+  if (open && Math.abs(n.earned) > 0.005) {
+    lines.push('', 'di cui:');
+    const voci = [];
+    if (Math.abs(n.realizedNet) > 0.005) voci.push(`vendite ${fmt.currency(n.realizedNet)} netto imposta`);
+    if (Math.abs(n.income) > 0.005) voci.push(`cedole/dividendi ${fmt.currency(n.income)}`);
+    lines.push(`  già guadagnato  ${fmt.currency(n.earned)}  (${voci.join(' + ')})`);
+    lines.push(`  vendendo ora  ${fmt.currency(n.pending)}  (prezzo attuale, meno commissione, imposta e spese del titolo)`);
+  }
   if (open) lines.push('', 'Tariffa stimata dalle tue compravendite passate (mediana). Non tiene conto di eventuali minusvalenze pregresse, che ridurrebbero l\'imposta.');
   return lines.join('\n');
 }

@@ -405,16 +405,22 @@ function _renderTxSummaryBar(rows, summary) {
   const amtOf = t => (t.split_count > 0 && t.filtered_split_amount != null) ? t.filtered_split_amount : t.amount;
   const income  = rows.filter(t => t.type === 'income').reduce((s,t) => s + amtOf(t), 0);
   const expense = rows.filter(t => t.type === 'expense').reduce((s,t) => s + amtOf(t), 0);
+  // I giroconti restano fuori anche filtrando un conto: su un conto corrente (stipendio girato,
+  // carte saldate) mescolati al Netto lo rendono illeggibile. Provato e tolto.
   const net     = income - expense;
   const sep     = `<span style="color:var(--txt3);margin:0 4px">|</span>`;
   const val     = (v, id='') => `<span ${id?`id="${id}"`:''} style="color:${v>=0?'var(--income)':'var(--expense)'}">${fmt.currency(v)}</span>`;
   const ccPart = _txCreditMonth
     ? `<span style="color:var(--txt3);font-size:11px">💳 ${_txCreditMonth.label}: ${fmt.currency(_txCreditMonth.total)}</span>`
     : '';
-  const accPart = summary
-    ? `<span>Saldo <span id="txhsBal" style="color:${summary.balance>=0?'var(--income)':'var(--expense)'}">${fmt.currency(summary.balance)}</span></span>
-       <span style="color:var(--txt3);font-size:11px">✅ ${fmt.currency(summary.reconciled_balance)}</span>${ccPart}${sep}`
-    : '';
+  // Conto investimenti: il backend restituisce il valore di mercato delle posizioni, non la somma
+  // dei movimenti (vedi Database.getAccountSummary). Chiamarlo "Saldo" accanto al Netto dei
+  // movimenti faceva sembrare sbagliato l'uno o l'altro; il riconciliato lì non ha senso.
+  const accPart = !summary ? ''
+    : summary.market_value
+    ? `<span title="Quanto valgono oggi i titoli del conto, ai prezzi attuali. Non è il saldo dei movimenti.">Valore di mercato <span id="txhsBal" style="color:var(--income)">${fmt.currency(summary.balance)}</span></span>${sep}`
+    : `<span>Saldo <span id="txhsBal" style="color:${summary.balance>=0?'var(--income)':'var(--expense)'}">${fmt.currency(summary.balance)}</span></span>
+       <span style="color:var(--txt3);font-size:11px">✅ ${fmt.currency(summary.reconciled_balance)}</span>${ccPart}${sep}`;
   el.innerHTML = `${accPart}
     <span style="color:var(--txt3)">Saldo filtrato:</span>
     <span>Entrate ${val(income)}</span>${sep}

@@ -1521,7 +1521,7 @@ public class Database {
         }
     }
 
-    private static final int SCHEMA_VERSION = 29;
+    private static final int SCHEMA_VERSION = 30;
 
     /**
      * Migrazioni incrementali dello schema per DB creati con versioni precedenti.
@@ -1638,12 +1638,205 @@ public class Database {
             """);
         }
 
-        // ── v30+: aggiungere qui i blocchi futuri, es.:
-        //   if (currentVersion < 30) { try { executePlain("ALTER TABLE ..."); } catch (SQLException ignored) {} }
+        // ── v30: compravendite di titoli registrate prima della v24, portate al modello attuale.
+        // Lo schema non cambia: è un riallineamento dei dati, come la v29. Vedi
+        // allineaTitoliPreV24(). Un fallimento propaga: timbrare la v30 su una conversione non
+        // riuscita significherebbe non riprovarla mai più.
+        if (currentVersion < 30) allineaTitoliPreV24();
+
+        // ── v31+: aggiungere qui i blocchi futuri, es.:
+        //   if (currentVersion < 31) { try { executePlain("ALTER TABLE ..."); } catch (SQLException ignored) {} }
 
         // Segna il DB come aggiornato all'ultima versione
         executePlain("DELETE FROM schema_version");
         executePlain("INSERT INTO schema_version(version) VALUES(" + SCHEMA_VERSION + ")");
+    }
+
+    /**
+     * v30: porta al modello attuale le compravendite di titoli registrate prima della v24.
+     *
+     * <p>Prima della v24 un acquisto girava al conto titoli il <b>solo prezzo</b> e registrava la
+     * commissione come <b>spesa a parte</b> dal conto di liquidità; una vendita girava indietro il
+     * ricavo lordo, con la commissione di nuovo come spesa a parte, e <b>nessuna plusvalenza</b>.
+     * Con il modello di oggi (vedi CLAUDE.md, "Titoli") ne venivano due danni:</p>
+     * <ul>
+     *   <li>il conto titoli non tornava a zero sulle posizioni chiuse: gli mancavano le
+     *       commissioni d'acquisto (che il carico contiene) e il guadagno di ogni vendita;</li>
+     *   <li>le commissioni erano contate <b>due volte</b>: dentro il carico (che abbassa il
+     *       Rendimento) e come spesa nei report — la regola 1 della sezione Titoli.</li>
+     * </ul>
+     *
+     * <p>Riconosce le operazioni dalla <b>forma</b>, non dagli id, ed è prudente: tocca solo ciò
+     * che non lascia dubbi, e salta il resto.</p>
+     * <ul>
+     *   <li><b>acquisto</b>: riga {@code buy} con commissione, giroconto pari al solo prezzo, e
+     *       nello stesso giorno <b>una</b> riga {@code 'Commissione acquisto'} con una spesa dallo
+     *       stesso conto del giroconto → la commissione entra nel giroconto, la spesa sparisce;</li>
+     *   <li><b>vendita</b> senza riga {@code gain}: se c'è <b>una</b> riga {@code 'Commissione'}
+     *       con spesa sul conto che ha ricevuto l'accredito e l'accredito è il ricavo lordo, la
+     *       commissione esce dall'accredito e la spesa sparisce; poi la plus/minusvalenza
+     *       (accredito − carico, la stessa formula di {@link #sellStock}) nasce sul conto titoli.</li>
+     * </ul>
+     *
+     * <p>⚠️ <b>Il conto di liquidità resta identico giorno per giorno</b>: la commissione che
+     * usciva come spesa esce ora nello stesso giorno dentro il giroconto. E <b>nulla di ciò che il
+     * portafoglio calcola cambia</b>: PMC, realizzato e commissioni si leggono dalle righe di
+     * storico, che restano tutte (la riga di commissione perde solo la transazione, come quelle
+     * che crea oggi {@code sellStock}). Cambiano solo il conto titoli — il cui saldo contabile
+     * nessuno mostra, i conti investimento espongono il valore di mercato — e i report, da cui
+     * escono le commissioni contate due volte.</p>
+     *
+     * <p>⚠️ Prima di cancellare la spesa si stacca la riga di storico
+     * ({@code transaction_id = NULL}): {@code portfolio_transactions.transaction_id} è
+     * {@code ON DELETE CASCADE}, e senza staccarla se ne andrebbe con la spesa — e con lei la
+     * commissione dal carico e dal Rendimento.</p>
+     *
+     * <p>Su un DB senza operazioni del genere non scrive niente.</p>
+     */
+    private void allineaTitoliPreV24() throws SQLException {
+        var posizioni = queryList("""
+            SELECT p.id, p.ticker, p.asset_type, p.quantity, p.avg_price, p.account_id,
+                   COALESCE((SELECT SUM(quantity) FROM portfolio_transactions x WHERE x.portfolio_id=p.id AND x.type='sell'),0) AS sold,
+                   COALESCE((SELECT SUM(quantity) FROM portfolio_transactions x WHERE x.portfolio_id=p.id AND x.type='buy'),0)  AS bought
+            FROM portfolio p
+        """);
+        int acquisti = 0, vendite = 0;
+        for (var pos : posizioni) {
+            int pid        = ((Number) pos.get("id")).intValue();
+            int investAcc  = ((Number) pos.get("account_id")).intValue();
+            String ticker  = (String) pos.get("ticker");
+            boolean isBond = "bond".equals(pos.get("asset_type"));
+            double div     = isBond ? 100.0 : 1.0;
+            // Stesso punto di partenza del calcolo del realizzato in getPortfolio: una posizione
+            // caricata senza righe buy parte dalla quantità importata al PMC salvato.
+            double imported = ((Number) pos.get("quantity")).doubleValue()
+                            + ((Number) pos.get("sold")).doubleValue()
+                            - ((Number) pos.get("bought")).doubleValue();
+            double qty = imported > 0.00001 ? imported : 0;
+            double avg = imported > 0.00001 ? ((Number) pos.get("avg_price")).doubleValue() : 0;
+
+            var righe = queryList("""
+                SELECT pt.id, pt.type, pt.quantity, pt.price, COALESCE(pt.commission,0) AS commission,
+                       pt.date, pt.notes, pt.parent_pt_id, pt.transaction_id,
+                       t.type AS t_type, t.amount AS t_amount, t.account_id AS t_acc,
+                       t.to_account_id AS t_to, t.reconciled AS t_rec
+                FROM portfolio_transactions pt LEFT JOIN transactions t ON t.id = pt.transaction_id
+                WHERE pt.portfolio_id = ? ORDER BY pt.date, pt.id
+            """, pid);
+
+            for (var r : righe) {
+                String type = (String) r.get("type");
+                if (!"buy".equals(type) && !"sell".equals(type)) continue;
+                long ptId   = ((Number) r.get("id")).longValue();
+                String date = (String) r.get("date");
+                double q    = ((Number) r.get("quantity")).doubleValue();
+                double pr   = ((Number) r.get("price")).doubleValue();
+                double cm   = ((Number) r.get("commission")).doubleValue();
+                double principal = r2(q * pr / div);
+                Long txId   = r.get("transaction_id") == null ? null : ((Number) r.get("transaction_id")).longValue();
+                boolean giroconto = txId != null && "transfer".equals(r.get("t_type"));
+                double amount = giroconto ? ((Number) r.get("t_amount")).doubleValue() : 0;
+
+                if ("buy".equals(type)) {
+                    // ── acquisto: la commissione dalla spesa a parte dentro il giroconto
+                    if (giroconto && cm > 0 && Math.abs(amount - principal) < 0.005
+                            && r.get("t_to") != null && ((Number) r.get("t_to")).intValue() == investAcc
+                            && stessoTipoNelGiorno(righe, type, date) == 1) {
+                        var spesa = commissioneAParte(righe, "Commissione acquisto", date, cm,
+                                                      ((Number) r.get("t_acc")).intValue());
+                        if (spesa != null) {
+                            staccaEdEliminaSpesa(spesa, ptId);
+                            execute("UPDATE transactions SET amount=? WHERE id=?", r2(amount + cm), txId);
+                            acquisti++;
+                        }
+                    }
+                    double newQty = qty + q;
+                    if (newQty > 0) avg = (qty * avg + q * pr + cm * div) / newQty;
+                    qty = newQty;
+                    continue;
+                }
+
+                // ── vendita
+                double carico = r2(q * avg / div);
+                qty -= q;
+                if (qty < 0.00001) { qty = 0; avg = 0; }
+
+                boolean haGain = righe.stream().anyMatch(x -> "gain".equals(x.get("type"))
+                        && x.get("parent_pt_id") != null && ((Number) x.get("parent_pt_id")).longValue() == ptId);
+                if (haGain || !giroconto || ((Number) r.get("t_acc")).intValue() != investAcc
+                        || stessoTipoNelGiorno(righe, type, date) != 1) continue;
+
+                double accredito = amount;
+                boolean toccata = false;
+                if (r.get("t_to") != null && Math.abs(amount - principal) < 0.005) {
+                    var spesa = commissioneAParte(righe, "Commissione", date, -1,
+                                                  ((Number) r.get("t_to")).intValue());
+                    if (spesa != null) {
+                        double comm = ((Number) spesa.get("t_amount")).doubleValue();
+                        staccaEdEliminaSpesa(spesa, ptId);
+                        accredito = r2(amount - comm);
+                        execute("UPDATE transactions SET amount=? WHERE id=?", accredito, txId);
+                        toccata = true;
+                    }
+                }
+                double gain = r2(accredito - carico);
+                if (Math.abs(gain) > 0.005) {
+                    boolean isGain = gain > 0;
+                    int gainCatId = isGain
+                        ? investCategoryId(SK_PLUSVALENZE,  CAT_PLUSVALENZE,  "income",  "💹", "#3fb950")
+                        : investCategoryId(SK_MINUSVALENZE, CAT_MINUSVALENZE, "expense", "📉", "#f85149");
+                    Object rec = r.get("t_rec");
+                    long gainTxId = execute("""
+                        INSERT INTO transactions(date,amount,type,category_id,account_id,description,reconciled)
+                        VALUES(?,?,?,?,?,?,?)
+                    """, date, Math.abs(gain), isGain ? "income" : "expense", gainCatId, investAcc,
+                         (isGain ? "Plusvalenza " : "Minusvalenza ") + ticker,
+                         rec == null ? 0 : ((Number) rec).intValue());
+                    tagInvestment(gainTxId);
+                    execute("""
+                        INSERT INTO portfolio_transactions(portfolio_id,type,quantity,price,date,transaction_id,notes,parent_pt_id)
+                        VALUES(?,?,?,?,?,?,?,?)
+                    """, pid, "gain", 0, gain, date, gainTxId, isGain ? "Plusvalenza" : "Minusvalenza", ptId);
+                    toccata = true;
+                }
+                if (toccata) vendite++;
+            }
+        }
+        if (acquisti + vendite > 0) {
+            logger.log("TITOLI PRE-V24 ALLINEATI", "acquisti:" + acquisti, "vendite:" + vendite);
+            System.out.println("[Migrazione v30] titoli pre-v24 allineati: " + acquisti
+                               + " acquisti, " + vendite + " vendite");
+        }
+    }
+
+    /** Quante righe di quel tipo ha la posizione in quel giorno: con più di una, la commissione
+     *  a parte non si saprebbe a quale attribuirla, e la v30 lascia stare. */
+    private static long stessoTipoNelGiorno(List<Map<String, Object>> righe, String type, String date) {
+        return righe.stream().filter(x -> type.equals(x.get("type")) && date.equals(x.get("date"))).count();
+    }
+
+    /** La riga di commissione registrata come spesa a parte (vecchio modello), se è una sola:
+     *  stesse note, stesso giorno, senza madre, con una spesa dal conto indicato. Con
+     *  {@code importo >= 0} deve anche coincidere con quello. */
+    private static Map<String, Object> commissioneAParte(List<Map<String, Object>> righe, String note,
+                                                         String date, double importo, int conto) {
+        var c = righe.stream().filter(x -> "expense".equals(x.get("type"))
+                && note.equals(x.get("notes")) && date.equals(x.get("date"))
+                && x.get("parent_pt_id") == null && x.get("transaction_id") != null
+                && "expense".equals(x.get("t_type"))
+                && x.get("t_acc") != null && ((Number) x.get("t_acc")).intValue() == conto
+                && (importo < 0 || Math.abs(((Number) x.get("t_amount")).doubleValue() - importo) < 0.005))
+            .toList();
+        return c.size() == 1 ? c.get(0) : null;
+    }
+
+    /** Stacca la riga di storico dalla spesa (appendendola all'operazione madre) e poi elimina
+     *  la spesa. L'ordine conta: transaction_id è ON DELETE CASCADE. */
+    private void staccaEdEliminaSpesa(Map<String, Object> riga, long madre) throws SQLException {
+        long rigaId = ((Number) riga.get("id")).longValue();
+        long txId   = ((Number) riga.get("transaction_id")).longValue();
+        execute("UPDATE portfolio_transactions SET transaction_id=NULL, parent_pt_id=? WHERE id=?", madre, rigaId);
+        execute("DELETE FROM transactions WHERE id=?", txId);
     }
 
     /** Il DEFAULT che sostituisce {@code CURRENT_TIMESTAMP}: stesso formato, ora locale. */
@@ -3234,7 +3427,9 @@ public class Database {
                 "SELECT COALESCE(SUM(" + SQL_POSITION_MARKET_VALUE + "), 0) AS val " +
                 "FROM portfolio p WHERE p.account_id=?", accountId);
             double val = portVal != null ? ((Number) portVal.get("val")).doubleValue() : 0.0;
-            return Map.of("balance", val, "reconciled_balance", val);
+            // market_value: la barra di Transazioni deve chiamarlo "Valore di mercato", non
+            // "Saldo" — non è la somma dei movimenti, e i due numeri non si confrontano.
+            return Map.of("balance", val, "reconciled_balance", val, "market_value", true);
         }
         double init = acc != null && acc.get("initial_balance") != null
                 ? ((Number) acc.get("initial_balance")).doubleValue() : 0.0;

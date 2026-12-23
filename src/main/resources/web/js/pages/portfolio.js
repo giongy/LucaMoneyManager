@@ -2071,7 +2071,7 @@ async function showPortfolioHistory(portfolioId) {
   const isBond = pos?.asset_type === 'bond';
   const body = `
     <div style="font-weight:600;margin-bottom:12px">${esc(pos?.ticker)} — ${esc(pos?.name)}</div>
-    <div class="table-wrap">
+    <div class="table-wrap ph-scroll">
       <table style="font-size:12px"><thead><tr>
         <th>Data</th><th>Tipo</th><th>Quantità</th><th>Prezzo</th><th class="text-right">Totale</th><th style="width:36px"></th>
       </tr></thead><tbody>
@@ -2130,16 +2130,19 @@ async function showPortfolioHistory(portfolioId) {
           </tr>`;
         }).join('');
         const totColor = grandTotal <= 0 ? 'var(--expense)' : 'var(--income)';
-        const totRow = `<tr style="border-top:2px solid var(--border)">
+        // Il totale sta in un <tfoot>: con la tabella che scorre (.ph-scroll) resta fermo in
+        // fondo e si vede sempre, invece di finire sotto la piega insieme alle ultime righe.
+        const totRow = `<tr>
           <td colspan="4" style="font-weight:700;padding-top:6px">Totale</td>
           <td class="text-right" style="font-weight:700;color:${totColor};padding-top:6px">${grandTotal<=0?'-':'+'} ${fmt.currency(Math.abs(grandTotal))}</td>
           <td></td>
         </tr>`;
-        return rows + totRow;
+        return rows + '</tbody><tfoot>' + totRow + '</tfoot><tbody>';
       })() : '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--txt3)">Nessuna operazione</td></tr>'}
       </tbody></table>
     </div>`;
-  openModal('Storico operazioni', body, null);
+  // modal-wide: con la barra di scorrimento della tabella, a 560px data e tipo andavano a capo.
+  openModal('Storico operazioni', body, null, 'Salva', 'btn-primary', 'modal-wide');
 }
 
 // Modale modifica posizione: corregge i dati anagrafici/quantità/prezzo medio e i campi bond.

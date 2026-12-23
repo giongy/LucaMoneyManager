@@ -1007,6 +1007,17 @@ select:not([multiple]):not([size]) {
 /* ─── Tabella ────────────────────────────────────────────────────────────── */
 .table-wrap { overflow-x:auto; }
 table { width:100%; border-collapse:collapse; }
+/* Modale "Storico operazioni" di un titolo: oltre una certa lunghezza scorre la tabella, con
+   intestazione e riga del Totale (<tfoot>) ferme. Le linee di separazione sono box-shadow
+   e non bordi: con border-collapse i bordi restano alla riga e non seguono la cella sticky.
+   L'intestazione tiene il suo --bg3 steso SOPRA --bg2: su Vetro i due sono trasparenze, e da
+   soli lascerebbero vedere le righe che le scorrono sotto. */
+.ph-scroll { max-height:60vh; overflow-y:auto; }
+.ph-scroll th, .ph-scroll td { white-space:nowrap; }
+.ph-scroll thead th { position:sticky; top:0; z-index:2;
+                      background:linear-gradient(var(--bg3),var(--bg3)), var(--bg2); }
+.ph-scroll tfoot td { position:sticky; bottom:0; z-index:2; background:var(--bg2);
+                      box-shadow:inset 0 2px 0 var(--border); }
 /* Intestazioni: prima erano 13px, la stessa dimensione dei dati, quindi pesavano
    quanto il contenuto. Rimpicciolite e con più spaziatura fra le lettere si leggono
    come etichette e lasciano il primo piano ai numeri. */
